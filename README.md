@@ -83,6 +83,17 @@ A decoded TCB info has a security version number (SVN). In its FMC alias and
 runtime alias certificates, Caliptra writes an SVN n as 256 + n, which always
 takes two bytes, so SVN 0 shows there as 256.
 
+Below the driver's steps, a "Certificate chain analysis" panel offers what
+[caliptra-dpe's certificate tool](https://github.com/chipsalliance/caliptra-dpe/tree/main/tools)
+reads from the same certificates: a summary of the chain, a graph of its TCB
+contexts, and each certificate's contents, including how Caliptra's ROM
+computes the measurements in the FMC alias certificate. The tool does not
+check signatures. The panel is closed until the reader opens it. Opening it
+loads the tool, and [marked](https://marked.js.org/) and
+[Mermaid](https://mermaid.js.org/) from the jsDelivr CDN to render the tool's
+Markdown and its graph. If marked does not load, the page shows the Markdown
+as text, and if Mermaid does not load, it shows the graph's source.
+
 A table on the page lists each image, the sources it was built from, and the
 version of those sources (see [Sources and versions](#sources-and-versions)).
 `?scenario=<id>` selects a scenario and `&run` starts it, e.g.
@@ -133,8 +144,13 @@ only.
 
 The output goes to `www/`: `images/` (the boot files, named by content, so
 scenarios share the ROMs and the Caliptra firmware), `scenarios.json` (the
-scenarios, their images and the sources of the images), `pkg/` (the WASM
-module) and `build-info.json` (the emulator's sources).
+scenarios, their images and the sources of the images), `pkg/` (the emulator
+and caliptra-dpe's certificate tool, each a WASM module) and
+`build-info.json` (the sources of the two modules).
+
+`build.sh` pins the caliptra-dpe revision of the certificate tool
+(`CALIPTRA_DPE_REV`). It checks that revision out next to the OpenPRoT
+checkout and builds its `tools` crate with wasm-pack.
 
 ## Publishing
 
@@ -226,6 +242,8 @@ For a test with a host side, port the host test to a driver.
   `cfi-shim/` stands in for caliptra-cfi-lib, whose inline assembly does not
   build for wasm32.
 - `www/`: the page (`index.html`, `app.js`, `style.css`) and the build output.
+  `app.js` names the versions of marked and Mermaid that the certificate
+  chain analysis loads.
 - `tests/browser/`: the browser test and its WebDriver BiDi harness.
 - `.github/workflows/pages.yml`: builds, tests and deploys the site.
 
@@ -305,6 +323,9 @@ result here can differ from theirs.
   [OpenPRoT/openprot#769](https://github.com/OpenPRoT/openprot/pull/769), an
   open pull request that adds `//target/veer/tests/pldm`. The pin moves to
   OpenPRoT's `main` when the pull request merges.
+- The certificate chain analysis is the output of caliptra-dpe's tool as it
+  is, written for that tool's own page. Its graph needs a recent Mermaid:
+  Mermaid 10.9.1 and 11.4.1 report a syntax error for it, and 12.3.0 draws it.
 - The firmware device of the `pldm` scenario stages the update in the
   emulator's external test SRAM, which no hardware has. The driver sends the
   two components as they are, not as a PLDM firmware update package.

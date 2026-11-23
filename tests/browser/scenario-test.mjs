@@ -56,6 +56,12 @@ const PAGE_STATE = `({
     extensions: card.querySelectorAll(".cert-ext").length,
     pem: card.querySelector("a[download]").href,
   })),
+  analysis: {
+    shown: !document.getElementById("analysis").hidden,
+    stages: [...document.querySelectorAll("#analysis-body h2")].filter((h) => h.textContent.startsWith("Stage")).length,
+    graphs: document.querySelectorAll("#analysis-body svg").length,
+    text: document.getElementById("analysis-body").textContent,
+  },
   uart: document.getElementById("uart").textContent,
   images: document.getElementById("images").tBodies[0].innerText,
   coloredSpans: document.querySelectorAll('#uart span[class*="ansi-fg-"]').length,
@@ -157,6 +163,33 @@ async function runScenario(bidi, context, baseUrl, pageErrors, scenario, args) {
   if (/\x1b|\[\d+(;\d+)*m/.test(st.uart)) await fail("an escape sequence was printed in the UART pane");
   const problem = certificateProblem(id, st.certificates);
   if (problem) await fail(problem);
+
+  // A scenario with certificates offers the analysis of their chain, closed.
+  // Opened, it has a stage for each certificate.
+  const stages = (CERTIFICATES[id] ?? []).length;
+  if (st.analysis.shown !== stages > 0) await fail(`certificate chain analysis shown: ${st.analysis.shown}`);
+  if (stages > 0) {
+    if (st.analysis.text) await fail("the certificate chain analysis ran before it was opened");
+    await bidi.eval(context, `(document.querySelector("#analysis-details > summary").click(), true)`);
+    const analysisBy = Date.now() + 60_000;
+    for (;;) {
+      await sleep(500);
+      st = await bidi.eval(context, PAGE_STATE);
+      if (st.analysis.text.includes(`Stage ${stages - 1}:`)) break;
+      if (Date.now() > analysisBy) await fail(`certificate chain analysis: ${st.analysis.text.slice(0, 200)}`);
+    }
+    // The graph is drawn after the text, if Mermaid loads.
+    for (let i = 0; i < 30 && st.analysis.graphs === 0; i++) {
+      await sleep(500);
+      st = await bidi.eval(context, PAGE_STATE);
+    }
+    // Without marked or Mermaid the page shows the analysis as text. Firefox
+    // logs a module that did not load as an error.
+    for (let i = pageErrors.length - 1; i >= 0; i--) {
+      if (pageErrors[i].includes("//cdn.jsdelivr.")) console.log(`  not loaded: ${pageErrors.splice(i, 1)[0]}`);
+    }
+    console.log(`  analysis: ${st.analysis.stages} stages, ${st.analysis.graphs} graph(s)`);
+  }
   if (pageErrors.length) await fail("the page logged an error");
   await save();
   const seconds = ((Date.now() - started) / 1000).toFixed(0);

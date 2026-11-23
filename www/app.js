@@ -4,8 +4,8 @@
 // host driver's steps and the UART output as it runs.
 //
 // build.sh writes what this loads: scenarios.json and images/ (the firmware
-// of each scenario), pkg/ (the emulator, with the host drivers built in) and
-// build-info.json.
+// of each scenario), pkg/ (the emulator, with the host drivers built in, and
+// caliptra-dpe's certificate tool) and build-info.json.
 //
 // URL parameters: ?scenario=<id> selects a scenario, and &run starts it.
 
@@ -24,6 +24,10 @@ const stepsEl = $("steps");
 const stepsEmptyEl = $("steps-empty");
 const uartEl = $("uart");
 const imagesBody = $("images").tBodies[0];
+const analysisEl = $("analysis");
+const analysisSourceEl = $("analysis-source");
+const analysisDetailsEl = $("analysis-details");
+const analysisBodyEl = $("analysis-body");
 
 // The emulator runs in the page's thread, a batch of cycles per animation
 // frame. The batch is sized so that a frame takes about this long.
@@ -314,6 +318,7 @@ function addCertificate(event) {
   const download = el("a", "cert-download", "Download PEM");
   download.href = pemUrl(certificate.der);
   download.download = `${event.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pem`;
+  addToChain(certificate.der);
 
   addToStep(
     el(
@@ -335,6 +340,139 @@ function addCertificate(event) {
       details,
       download,
     ),
+  );
+}
+
+// ------------------------------------------------- certificate chain analysis
+
+// caliptra-dpe's certificate tool describes the chain that a driver reports:
+// a summary, a graph of the TCB contexts and the contents of each
+// certificate. The tool is its own WASM module and returns Markdown, with the
+// graph as Mermaid source. A run that reports a certificate shows the panel,
+// closed. The page loads the tool, and marked and Mermaid to render its
+// output, when the reader opens it.
+
+const CERT_TOOL = "./pkg/caliptra_dpe_tools.js";
+const MARKED = "https://cdn.jsdelivr.net/npm/marked@12.0.2/lib/marked.esm.js";
+const MERMAID = "https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.esm.min.mjs";
+
+// The certificates of this run as DER, in the order the driver reported them.
+let chain = [];
+// How many certificates the analysis in the panel covers.
+let analyzed = 0;
+let analysisTimer = 0;
+let certTool = null;
+
+function resetAnalysis() {
+  chain = [];
+  analyzed = 0;
+  clearTimeout(analysisTimer);
+  analysisEl.hidden = true;
+  analysisDetailsEl.open = false;
+  analysisBodyEl.replaceChildren();
+}
+
+// Adds a certificate, DER in hex, to the chain of this run.
+function addToChain(derHex) {
+  if (chain.length === 0) {
+    const note = el("p", "", "The ", link("#analysis", "certificate chain analysis"), " below describes these certificates.");
+    addToStep(note);
+  }
+  chain.push(Uint8Array.from(derHex.match(/../g), (byte) => parseInt(byte, 16)));
+  analysisEl.hidden = false;
+  scheduleAnalysis();
+}
+
+// Runs the analysis if the panel is open and does not cover the chain. A
+// driver reports the certificates of a chain one after another, so the
+// analysis runs once the events of this frame are shown.
+function scheduleAnalysis() {
+  if (!analysisDetailsEl.open || analyzed === chain.length) return;
+  clearTimeout(analysisTimer);
+  const id = runId;
+  analysisTimer = setTimeout(() => showAnalysis(id), 0);
+}
+
+function loadCertTool() {
+  certTool ??= import(CERT_TOOL).then(async (tool) => {
+    await tool.default();
+    return tool;
+  });
+  return certTool;
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+// The tool's Markdown as HTML. The Markdown has text from the certificates,
+// so HTML in it is shown as text, except the line breaks that the tool
+// writes in table cells, and a link is shown as its text.
+async function markdownToHtml(markdown) {
+  const { Marked } = await import(MARKED);
+  const marked = new Marked({
+    renderer: {
+      html: (html) => (/^<br\s*\/?>$/.test(html.trim()) ? "<br>" : escapeHtml(html)),
+      link: (href, title, text) => text,
+      image: (href, title, text) => escapeHtml(text),
+      code: (text, language) => (language === "mermaid" ? `<pre class="mermaid">${escapeHtml(text)}</pre>` : false),
+    },
+  });
+  return marked.parse(markdown);
+}
+
+async function showAnalysis(id) {
+  const certificates = chain.length;
+  if (analyzed === 0) analysisBodyEl.replaceChildren(el("p", "meta", "Loading the certificate tool."));
+  analyzed = certificates;
+  let markdown;
+  try {
+    const tool = await loadCertTool();
+    const der = new Uint8Array(chain.reduce((length, certificate) => length + certificate.length, 0));
+    let offset = 0;
+    for (const certificate of chain) {
+      der.set(certificate, offset);
+      offset += certificate.length;
+    }
+    markdown = tool.render_dpe_cert_markdown(der);
+  } catch (e) {
+    if (id !== runId || certificates !== chain.length) return;
+    analysisBodyEl.replaceChildren(el("p", "meta", `Could not run the certificate tool: ${e}`));
+    return;
+  }
+
+  let html = null;
+  try {
+    html = await markdownToHtml(markdown);
+  } catch {
+    // Without marked the page shows the Markdown as text.
+  }
+  // A run or an analysis of more certificates that started since has the
+  // panel.
+  if (id !== runId || certificates !== chain.length) return;
+  if (html === null) analysisBodyEl.replaceChildren(el("pre", "analysis-text", markdown));
+  else analysisBodyEl.innerHTML = html;
+
+  const graphs = [...analysisBodyEl.querySelectorAll("pre.mermaid")];
+  if (graphs.length === 0) return;
+  try {
+    const mermaid = (await import(MERMAID)).default;
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
+    if (id === runId && certificates === chain.length) await mermaid.run({ nodes: graphs });
+  } catch {
+    // Without Mermaid the page shows the graph's source.
+  }
+}
+
+function showAnalysisSource() {
+  if (!buildInfo?.caliptra_dpe) return;
+  analysisSourceEl.replaceChildren(
+    "caliptra-dpe's certificate tool (caliptra-dpe ",
+    commit(buildInfo.caliptra_dpe),
+    ") describes the certificates that the host driver received: a summary of the chain, a graph of its TCB " +
+      "contexts and the contents of each certificate. It does not check signatures. Opening the analysis loads " +
+      "the tool, and marked and Mermaid from jsDelivr to show its output.",
   );
 }
 
@@ -540,6 +678,7 @@ async function start() {
   currentStep = null;
   stepsEl.replaceChildren();
   stepsEmptyEl.hidden = false;
+  resetAnalysis();
   resetUart();
   statsEl.textContent = "";
   showError("");
@@ -608,12 +747,14 @@ async function setup() {
   }
   showScenario();
   showEmulatorSources();
+  showAnalysisSource();
 
   scenarioSelect.addEventListener("change", () => {
     showScenario();
     runButton.textContent = "Run";
   });
   runButton.addEventListener("click", start);
+  analysisDetailsEl.addEventListener("toggle", scheduleAnalysis);
   pauseButton.addEventListener("click", togglePause);
   runButton.disabled = false;
   setStatus("idle", "Ready");

@@ -505,6 +505,97 @@ button:disabled {
 /* ANSI colors of the UART console: 0 to 7 are black, red, green, yellow, blue,
  * magenta, cyan and white, and 8 to 15 their bright forms. Black is a gray
  * that shows on the console's background. */
+#analysis-details > summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+#analysis-details[open] > summary {
+  margin-bottom: 12px;
+}
+
+.analysis {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.analysis h1 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.analysis h2,
+.analysis h3,
+.analysis h4,
+.analysis h5 {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+
+.analysis h4,
+.analysis h5 {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.analysis hr {
+  margin: 18px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.analysis table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.analysis th,
+.analysis td {
+  padding: 5px 12px 5px 0;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.analysis thead th {
+  border-top: 0;
+  color: var(--muted);
+}
+
+.analysis code {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.analysis ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.analysis blockquote {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--border);
+  background: var(--surface-2);
+}
+
+.analysis pre {
+  margin: 12px 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.analysis pre.mermaid {
+  text-align: center;
+}
+
 .ansi-bold {
   font-weight: 700;
 }
