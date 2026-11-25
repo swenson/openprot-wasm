@@ -249,9 +249,8 @@ For a test with a host side, port the host test to a driver.
 
 ## Sources and versions
 
-At the OpenPRoT revision that `scenarios.json` pins (`d0d5bded`, the commit of
-[OpenPRoT/openprot#769](https://github.com/OpenPRoT/openprot/pull/769)), a
-scenario runs:
+At the OpenPRoT revision that `scenarios.json` pins (`1b314bd7`), a scenario
+runs:
 
 - the Caliptra ROM, FMC and runtime built from caliptra-sw's 2.1.3 sources
   (tag `fw-2.1.3`);
@@ -268,7 +267,7 @@ caliptra-mcu-sw revisions are its pins in `third_party/caliptra/versions.bzl`.
 | Caliptra FMC | chipsalliance/caliptra-sw `b99535de` | 2.1.3 |
 | Caliptra runtime | chipsalliance/caliptra-sw `b99535de` | 2.1.3 |
 | MCU ROM | chipsalliance/caliptra-mcu-sw `8c9c8ff2` (tag `rt-sdk-2.1.1`) | has none |
-| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `d0d5bded` | has none |
+| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `1b314bd7` | has none |
 
 The OpenPRoT revision identifies the MCU firmware.
 
@@ -319,10 +318,6 @@ result here can differ from theirs.
   When that test changes, the driver has to follow.
 - OpenPRoT's other host-driven VeeR tests have no driver yet: `mctp_i3c`,
   `i3c_service`, `rx_timing`, `mcu_mbox`, `runtime` and `ocp_recovery`.
-- `scenarios.json` pins the commit of
-  [OpenPRoT/openprot#769](https://github.com/OpenPRoT/openprot/pull/769), an
-  open pull request that adds `//target/veer/tests/pldm`. The pin moves to
-  OpenPRoT's `main` when the pull request merges.
 - The certificate chain analysis is the output of caliptra-dpe's tool as it
   is, written for that tool's own page. Its graph needs a recent Mermaid:
   Mermaid 10.9.1 and 11.4.1 report a syntax error for it, and 12.3.0 draws it.
