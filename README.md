@@ -33,16 +33,22 @@ The three drivers:
   alias and runtime alias certificates and a leaf certificate that Caliptra's
   DPE issues. The driver checks that the chain holds four certificates, that
   the root hash in the chain's header is the hash of the first certificate,
-  and that the digest from `GET_DIGESTS` is the hash of the chain. Last, it
-  checks that the responder refuses `GET_CERTIFICATE` for an empty slot and
-  `CHALLENGE`, which the responder does not support, and still answers
-  `GET_VERSION` afterwards.
+  and that the digest from `GET_DIGESTS` is the hash of the chain. It also
+  checks that each certificate after the first is issued and signed by the
+  one before it. The IDevID issues the LDevID certificate, and the chain has
+  no IDevID certificate, so it has no key to check the LDevID certificate's
+  signature with. The page shows that signature as not checked.
 
-  The driver also checks that each certificate after the first is issued and
-  signed by the one before it, which the host test does not check. The
-  IDevID issues the LDevID certificate, and the chain has no IDevID
-  certificate, so it has no key to check the LDevID certificate's signature
-  with. The page shows that signature as not checked.
+  The driver then sends `CHALLENGE`. The responder answers with
+  `CHALLENGE_AUTH`, which it signs with the key of the leaf certificate
+  through the `Sign` command of Caliptra's DPE. The signature covers every
+  request and response from `GET_VERSION` to `CHALLENGE_AUTH`, without the
+  signature itself. The driver records them and checks the signature with
+  the key in the leaf certificate. The driver's nonce is fixed, as in the
+  host test; a requester in use sends a random one.
+
+  Last, the driver checks that the responder refuses `GET_CERTIFICATE` and
+  `CHALLENGE` for an empty slot and still answers `GET_VERSION` afterwards.
 - `pldm` is a PLDM update agent. It follows OpenPRoT's
   `target/veer/tests/pldm/host_test.rs`. The update is the SoC manifest and
   the MCU firmware of a second image, `//target/veer/tests/pldm/updated`.
@@ -249,7 +255,7 @@ For a test with a host side, port the host test to a driver.
 
 ## Sources and versions
 
-At the OpenPRoT revision that `scenarios.json` pins (`1b314bd7`), a scenario
+At the OpenPRoT revision that `scenarios.json` pins (`93c302a4`), a scenario
 runs:
 
 - the Caliptra ROM, FMC and runtime built from caliptra-sw's 2.1.3 sources
@@ -267,7 +273,7 @@ caliptra-mcu-sw revisions are its pins in `third_party/caliptra/versions.bzl`.
 | Caliptra FMC | chipsalliance/caliptra-sw `b99535de` | 2.1.3 |
 | Caliptra runtime | chipsalliance/caliptra-sw `b99535de` | 2.1.3 |
 | MCU ROM | chipsalliance/caliptra-mcu-sw `8c9c8ff2` (tag `rt-sdk-2.1.1`) | has none |
-| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `1b314bd7` | has none |
+| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `93c302a4` | has none |
 
 The OpenPRoT revision identifies the MCU firmware.
 
@@ -314,8 +320,8 @@ result here can differ from theirs.
 - Caliptra and the MCU print to one UART stream, so lines that they print at
   the same time interleave. `Host::wait_for_log` therefore also accepts a
   line that has characters of another line mixed into it.
-- The `spdm` driver matches the host test at the pinned OpenPRoT revision.
-  When that test changes, the driver has to follow.
+- The `spdm` and `pldm` drivers match the host tests at the pinned OpenPRoT
+  revision. When a test changes, its driver has to follow.
 - OpenPRoT's other host-driven VeeR tests have no driver yet: `mctp_i3c`,
   `i3c_service`, `rx_timing`, `mcu_mbox`, `runtime` and `ocp_recovery`.
 - The certificate chain analysis is the output of caliptra-dpe's tool as it

@@ -1,13 +1,13 @@
 {
   "openprot": {
     "repo": "https://github.com/OpenPRoT/openprot",
-    "rev": "1b314bd7a0a4abb53709de7aeefbad0b62e43b69"
+    "rev": "93c302a45f94e78b6db31143a3217e8ec00fd771"
   },
   "scenarios": [
     {
       "id": "spdm",
       "title": "SPDM responder",
-      "description": "The host is an SPDM requester. It sends GET_VERSION, GET_CAPABILITIES and NEGOTIATE_ALGORITHMS to the responder as MCTP messages over I3C. It then reads the certificate chain of slot 0 with GET_DIGESTS and GET_CERTIFICATE and checks the chain's hashes. Last, it checks that the responder refuses GET_CERTIFICATE for an empty slot and CHALLENGE, and answers the request after that.",
+      "description": "The host is an SPDM requester. It sends GET_VERSION, GET_CAPABILITIES and NEGOTIATE_ALGORITHMS to the responder as MCTP messages over I3C. It then reads the certificate chain of slot 0 with GET_DIGESTS and GET_CERTIFICATE and checks the chain's hashes and signatures. It sends CHALLENGE and checks that the key of the last certificate signed CHALLENGE_AUTH. Last, it checks that the responder refuses GET_CERTIFICATE and CHALLENGE for an empty slot, and still answers GET_VERSION.",
       "image": "//target/veer/tests/spdm:spdm_image",
       "driver": "spdm"
     },
