@@ -12,15 +12,19 @@
 //! that its root hash is the hash of the first one, and that the digest is
 //! the hash of the chain.
 //!
-//! The driver also reports each certificate to the page, and checks that
-//! each one but the first is issued and signed by the one before it. The
-//! host test does not check that. The first certificate is issued by
-//! Caliptra's IDevID, which has no certificate in the chain, so its
-//! signature is not checked.
+//! The driver reports each certificate to the page, and checks that each
+//! one but the first is issued and signed by the one before it. The first
+//! certificate is issued by Caliptra's IDevID, which has no certificate in
+//! the chain, so its signature is not checked.
 //!
-//! Last, it sends two requests that the responder answers with an error:
-//! `GET_CERTIFICATE` for a slot that has no chain, and `CHALLENGE`, which the
-//! responder does not support. It checks that the responder still answers
+//! The driver then sends `CHALLENGE` and checks that the key of the leaf
+//! certificate signed `CHALLENGE_AUTH`. The signature covers every request
+//! and response from `GET_VERSION` to `CHALLENGE_AUTH`, without the signature
+//! itself. The driver records them.
+//!
+//! Last, it sends two requests for a slot that has no chain,
+//! `GET_CERTIFICATE` and `CHALLENGE`, and checks that the responder answers
+//! each with an error. It checks that the responder still answers
 //! `GET_VERSION`.
 //!
 //! The requests are written out byte by byte and the response fields are read
@@ -35,7 +39,7 @@ use crate::x509::{self, SignatureCheck};
 
 pub const DRIVER: Driver = Driver {
     name: "spdm",
-    description: "SPDM requester over MCTP over I3C: negotiates a connection with the responder and reads its certificate chain.",
+    description: "SPDM requester over MCTP over I3C: negotiates a connection with the responder, reads its certificate chain and challenges it.",
     start,
 };
 
@@ -65,6 +69,7 @@ const GET_CAPABILITIES: u8 = 0xe1;
 const NEGOTIATE_ALGORITHMS: u8 = 0xe3;
 const DIGESTS: u8 = 0x01;
 const CERTIFICATE: u8 = 0x02;
+const CHALLENGE_AUTH: u8 = 0x03;
 const VERSION: u8 = 0x04;
 const CAPABILITIES: u8 = 0x61;
 const ALGORITHMS: u8 = 0x63;
@@ -73,14 +78,34 @@ const ERROR: u8 = 0x7f;
 /// The SPDM error code `InvalidRequest`.
 const INVALID_REQUEST: u8 = 0x01;
 
-/// The SPDM error code `UnsupportedRequest`.
-const UNSUPPORTED_REQUEST: u8 = 0x07;
-
 /// The `CERT_CAP` responder capability flag.
 const CERT_CAP: u32 = 1 << 1;
 
+/// The `CHAL_CAP` responder capability flag.
+const CHAL_CAP: u32 = 1 << 2;
+
 /// Size in bytes of a SHA-384 hash.
 const HASH_LEN: usize = 48;
+
+/// Size in bytes of a nonce.
+const NONCE_LEN: usize = 32;
+
+/// Size in bytes of an ECDSA P-384 signature in SPDM: `r`, then `s`, of 48
+/// bytes each.
+const SIGNATURE_LEN: usize = 96;
+
+/// Size in bytes of a `CHALLENGE_AUTH` with no measurement summary hash and
+/// no opaque data: the header, the hash of the chain, the nonce, the opaque
+/// data length and the signature.
+const CHALLENGE_AUTH_LEN: usize = 4 + HASH_LEN + NONCE_LEN + 2 + SIGNATURE_LEN;
+
+/// The version string of SPDM 1.2. The prefix of a message that an SPDM 1.2
+/// endpoint signs starts with four copies of it.
+const SIGNING_VERSION: &[u8; 16] = b"dmtf-spdm-v1.2.*";
+
+/// The end of that prefix for `CHALLENGE_AUTH`, which follows the copies
+/// after four zero bytes.
+const CHALLENGE_AUTH_CONTEXT: &[u8; 32] = b"responder-challenge_auth signing";
 
 /// Size in bytes of the header of an SPDM certificate chain: the length of
 /// the chain (2 bytes) and a reserved field (2 bytes). The root hash follows
@@ -119,6 +144,7 @@ fn code_name(code: u8) -> String {
         NEGOTIATE_ALGORITHMS => "NEGOTIATE_ALGORITHMS".into(),
         DIGESTS => "DIGESTS".into(),
         CERTIFICATE => "CERTIFICATE".into(),
+        CHALLENGE_AUTH => "CHALLENGE_AUTH".into(),
         VERSION => "VERSION".into(),
         CAPABILITIES => "CAPABILITIES".into(),
         ALGORITHMS => "ALGORITHMS".into(),
@@ -174,15 +200,29 @@ fn certificates(mut der: &[u8]) -> Result<Vec<&[u8]>, String> {
     Ok(certificates)
 }
 
+/// The message that the responder signs for `CHALLENGE_AUTH`: a prefix, then
+/// the hash of `transcript`, which is every request and response of the
+/// connection up to the signature.
+fn challenge_auth_signed_message(transcript: &[u8]) -> Vec<u8> {
+    let mut message = SIGNING_VERSION.repeat(4);
+    message.extend_from_slice(&[0; 4]);
+    message.extend_from_slice(CHALLENGE_AUTH_CONTEXT);
+    message.extend_from_slice(&Sha384::digest(transcript));
+    message
+}
+
 struct Requester {
     host: Host,
     mctp: MctpHost,
+    /// The requests and responses from the last `GET_VERSION` request on.
+    /// An exchange whose response is an error is left out.
+    transcript: Vec<u8>,
 }
 
 impl Requester {
-    /// Sends one SPDM request and returns the response. Fails unless the
-    /// response has the version and code in `want` and at least `min_len`
-    /// bytes.
+    /// Sends one SPDM request and returns the response. Records both in the
+    /// transcript, unless the response is an error. Fails unless the response
+    /// has the version and code in `want` and at least `min_len` bytes.
     async fn exchange(
         &mut self,
         request: &[u8],
@@ -196,6 +236,10 @@ impl Requester {
             .get(1)
             .map_or("empty".into(), |&code| code_name(code));
         self.host.message(Direction::Rx, "SPDM", &name, &response);
+        if response.get(1) != Some(&ERROR) {
+            self.transcript.extend_from_slice(request);
+            self.transcript.extend_from_slice(&response);
+        }
         if response.len() < min_len.max(2) {
             return Err(format!(
                 "{} response of {} bytes, expected at least {min_len}",
@@ -218,6 +262,7 @@ impl Requester {
     /// supports, each as one byte (major in the high four bits, minor in the
     /// low four).
     async fn get_version(&mut self) -> Result<Vec<u8>, String> {
+        self.transcript.clear();
         let response = self
             .exchange(&[SPDM_10, GET_VERSION, 0, 0], [SPDM_10, VERSION], 6)
             .await?;
@@ -279,6 +324,7 @@ async fn run(host: Host) -> Result<(), String> {
     let mut requester = Requester {
         mctp: MctpHost::new(&host, HOST_EID, DEVICE_EID)?,
         host: host.clone(),
+        transcript: Vec::new(),
     };
 
     host.step("GET_VERSION");
@@ -305,11 +351,15 @@ async fn run(host: Host) -> Result<(), String> {
         .exchange(&request, [SPDM_12, CAPABILITIES], 20)
         .await?;
     expect_eq("CAPABILITIES length", response.len(), 20)?;
-    expect_eq("responder capability flags", u32_at(&response, 8), CERT_CAP)?;
+    expect_eq(
+        "responder capability flags",
+        u32_at(&response, 8),
+        CERT_CAP | CHAL_CAP,
+    )?;
     expect_eq("DataTransferSize", u32_at(&response, 12), MAX_SPDM_MESSAGE)?;
     expect_eq("MaxSPDMmsgSize", u32_at(&response, 16), MAX_SPDM_MESSAGE)?;
     host.note(format!(
-        "The one capability flag is CERT_CAP; messages of up to {MAX_SPDM_MESSAGE} bytes."
+        "The capability flags are CERT_CAP and CHAL_CAP; messages of up to {MAX_SPDM_MESSAGE} bytes."
     ));
 
     // NEGOTIATE_ALGORITHMS of SPDM 1.2 with no algorithm structures:
@@ -421,6 +471,58 @@ async fn run(host: Host) -> Result<(), String> {
     }
     host.note("Each certificate after the first is signed by the one before it.");
 
+    // CHALLENGE: [version][code][slot][measurement summary hash type]
+    // [nonce x32]. The nonce is fixed, as in the host test.
+    host.step("CHALLENGE");
+    let nonce = [0x5a; NONCE_LEN];
+    let mut request = vec![SPDM_12, CHALLENGE, 0, 0];
+    request.extend_from_slice(&nonce);
+    let response = requester
+        .exchange(&request, [SPDM_12, CHALLENGE_AUTH], CHALLENGE_AUTH_LEN)
+        .await?;
+    // CHALLENGE_AUTH: [version][code][param1 = slot][param2 = slot mask]
+    // [CertChainHash x48][Nonce x32][OpaqueDataLength x2][Signature x96].
+    // It has no measurement summary hash, because the request asked for
+    // none.
+    expect_eq("CHALLENGE_AUTH length", response.len(), CHALLENGE_AUTH_LEN)?;
+    expect_eq("CHALLENGE_AUTH slot", response[2] & 0x0f, 0)?;
+    expect_eq("CHALLENGE_AUTH slot mask", response[3], 0x01)?;
+    if response[4..4 + HASH_LEN] != digest {
+        return Err("CertChainHash is not the digest of the chain".into());
+    }
+    let responder_nonce = &response[4 + HASH_LEN..4 + HASH_LEN + NONCE_LEN];
+    if responder_nonce == [0; NONCE_LEN] || responder_nonce == nonce {
+        return Err("the responder's nonce is zero or the requester's nonce".into());
+    }
+    expect_eq(
+        "OpaqueDataLength",
+        u16_at(&response, 4 + HASH_LEN + NONCE_LEN),
+        0,
+    )?;
+    host.note("CHALLENGE_AUTH has the digest of the chain and a nonce of the responder's.");
+
+    // The responder signs a prefix, then the hash of every request and
+    // response of the connection up to the signature.
+    host.step("Check the CHALLENGE_AUTH signature");
+    let signature = &response[CHALLENGE_AUTH_LEN - SIGNATURE_LEN..];
+    let signed_len = requester.transcript.len() - SIGNATURE_LEN;
+    let transcript = &requester.transcript[..signed_len];
+    let (leaf_name, leaf) = (CHAIN_CERTIFICATES[3], certificates[3]);
+    if !x509::key_signed(leaf, &challenge_auth_signed_message(transcript), signature)? {
+        return Err(format!(
+            "the key of the {leaf_name} certificate did not sign CHALLENGE_AUTH"
+        ));
+    }
+    host.note(format!(
+        "The key of the {leaf_name} certificate signed CHALLENGE_AUTH. The signature covers the {signed_len} bytes of requests and responses from GET_VERSION to CHALLENGE_AUTH, without the signature."
+    ));
+    let mut other = transcript.to_vec();
+    other[signed_len - 1] ^= 1;
+    if x509::key_signed(leaf, &challenge_auth_signed_message(&other), signature)? {
+        return Err("the signature verifies for another transcript".into());
+    }
+    host.note("The signature does not verify when the last of those bytes differs.");
+
     // Slot 1 has no chain.
     host.step("GET_CERTIFICATE for an empty slot");
     let response = requester
@@ -433,14 +535,12 @@ async fn run(host: Host) -> Result<(), String> {
     expect_eq("error code", response[2], INVALID_REQUEST)?;
     host.note("The responder answered InvalidRequest.");
 
-    // The responder does not sign, so it does not support CHALLENGE:
-    // [version][code][slot][measurement summary hash type][nonce x32]
-    host.step("CHALLENGE");
-    let mut request = vec![SPDM_12, CHALLENGE, 0, 0];
-    request.extend_from_slice(&[0x5a; 32]);
+    host.step("CHALLENGE for an empty slot");
+    let mut request = vec![SPDM_12, CHALLENGE, 1, 0];
+    request.extend_from_slice(&nonce);
     let response = requester.exchange(&request, [SPDM_12, ERROR], 4).await?;
-    expect_eq("error code", response[2], UNSUPPORTED_REQUEST)?;
-    host.note("The responder answered UnsupportedRequest.");
+    expect_eq("error code", response[2], INVALID_REQUEST)?;
+    host.note("The responder answered InvalidRequest.");
 
     host.step("GET_VERSION after the errors");
     let versions = requester.get_version().await?;

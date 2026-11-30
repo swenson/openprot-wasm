@@ -8,7 +8,9 @@
 //! (`tcg-dice-TcbInfo`, `tcg-dice-MultiTcbInfo` and `tcg-dice-Ueid`), and
 //! gives any other extension in hex.
 //!
-//! [`signed_by`] checks an ECDSA P-384 signature with the issuer's key.
+//! [`signed_by`] checks a certificate's ECDSA P-384 signature with the
+//! issuer's key, and [`key_signed`] checks a signature of a message with a
+//! certificate's key.
 
 use p384::ecdsa::signature::Verifier;
 use p384::ecdsa::{Signature, VerifyingKey};
@@ -511,6 +513,26 @@ fn scalar(value: &[u8]) -> Result<[u8; 48], String> {
     Ok(scalar)
 }
 
+/// The public key of the DER-encoded `certificate`, which must be on P-384.
+fn verifying_key(certificate: &[u8]) -> Result<VerifyingKey, String> {
+    let certificate = parse(certificate)?;
+    let key = &certificate.tbs_certificate.subject_public_key_info;
+    VerifyingKey::from_sec1_bytes(key.subject_public_key.raw_bytes())
+        .map_err(|_| "the certificate's key is not a P-384 key".into())
+}
+
+/// Whether `signature` is a valid ECDSA signature of the SHA-384 hash of
+/// `message` for the public key of the DER-encoded `certificate`. The
+/// signature is `r` then `s`, 48 bytes each, as SPDM carries it. Fails unless
+/// the key is on P-384.
+pub fn key_signed(certificate: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, String> {
+    let key = verifying_key(certificate)?;
+    let Ok(signature) = Signature::from_slice(signature) else {
+        return Ok(false);
+    };
+    Ok(key.verify(message, &signature).is_ok())
+}
+
 /// Whether the signature of `certificate` verifies with the public key of
 /// `issuer`. Both are DER-encoded certificates. Fails unless the signature is
 /// ECDSA with SHA-384 and the key is on P-384.
@@ -520,10 +542,7 @@ pub fn signed_by(certificate: &[u8], issuer: &[u8]) -> Result<bool, String> {
     if algorithm != ECDSA_WITH_SHA384 {
         return Err(format!("signature algorithm {algorithm} is not supported"));
     }
-    let issuer = parse(issuer)?;
-    let key = &issuer.tbs_certificate.subject_public_key_info;
-    let key = VerifyingKey::from_sec1_bytes(key.subject_public_key.raw_bytes())
-        .map_err(|_| "the issuer's key is not a P-384 key")?;
+    let key = verifying_key(issuer)?;
 
     // The signed bytes are the first element of the certificate, as encoded.
     let outer = Tlv::read_all(certificate)?;
@@ -673,6 +692,26 @@ mod tests {
         let mut changed = RT_ALIAS.to_vec();
         changed[100] ^= 1;
         assert!(!signed_by(&changed, FMC_ALIAS).unwrap_or(false));
+    }
+
+    #[test]
+    fn checks_a_signature_of_a_message() {
+        // The FMC alias certificate's signed part and signature, with the
+        // signature as r then s.
+        let outer = Tlv::read_all(FMC_ALIAS).unwrap();
+        let parts = outer.children().unwrap();
+        let message = parts[0].raw;
+        // A BIT STRING's first byte counts its unused bits.
+        let signature = Tlv::read_all(&parts[2].value[1..]).unwrap();
+        let integers = signature.children().unwrap();
+        let mut raw = scalar(integers[0].value).unwrap().to_vec();
+        raw.extend_from_slice(&scalar(integers[1].value).unwrap());
+
+        assert!(key_signed(LDEVID, message, &raw).unwrap());
+        assert!(!key_signed(RT_ALIAS, message, &raw).unwrap());
+        assert!(!key_signed(LDEVID, &message[1..], &raw).unwrap());
+        assert!(!key_signed(LDEVID, message, &raw[1..]).unwrap());
+        assert!(key_signed(&[], message, &raw).is_err());
     }
 
     #[test]
