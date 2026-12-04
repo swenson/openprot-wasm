@@ -1,0 +1,6 @@
+# Licensed under the Apache-2.0 license
+
+# Build caliptra-sw and caliptra-mcu-sw for Caliptra 2.1, as OpenPRoT does.
+# Their build scripts default to the latest hardware revision.
+[env]
+CALIPTRA_HW_REV = "2.1"

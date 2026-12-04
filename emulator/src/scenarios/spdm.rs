@@ -84,6 +84,19 @@ const CERT_CAP: u32 = 1 << 1;
 /// The `CHAL_CAP` responder capability flag.
 const CHAL_CAP: u32 = 1 << 2;
 
+/// The value of the `MEAS_CAP` responder capability field for a responder
+/// that signs its measurements.
+const MEAS_CAP_SIGNED: u32 = 2 << 3;
+
+/// The `CHUNK_CAP` capability flag of a requester or a responder.
+const CHUNK_CAP: u32 = 1 << 17;
+
+/// `MeasurementSpecification` bit for the DMTF measurement specification.
+const DMTF_MEASUREMENT_SPEC: u8 = 1 << 0;
+
+/// `MeasurementHashAlgo` bit for SHA-384.
+const MEASUREMENT_HASH_SHA_384: u32 = 1 << 2;
+
 /// Size in bytes of a SHA-384 hash.
 const HASH_LEN: usize = 48;
 
@@ -354,12 +367,12 @@ async fn run(host: Host) -> Result<(), String> {
     expect_eq(
         "responder capability flags",
         u32_at(&response, 8),
-        CERT_CAP | CHAL_CAP,
+        CERT_CAP | CHAL_CAP | MEAS_CAP_SIGNED | CHUNK_CAP,
     )?;
     expect_eq("DataTransferSize", u32_at(&response, 12), MAX_SPDM_MESSAGE)?;
     expect_eq("MaxSPDMmsgSize", u32_at(&response, 16), MAX_SPDM_MESSAGE)?;
     host.note(format!(
-        "The capability flags are CERT_CAP and CHAL_CAP; messages of up to {MAX_SPDM_MESSAGE} bytes."
+        "The capability flags are CERT_CAP, CHAL_CAP, MEAS_CAP (signed) and CHUNK_CAP; messages of up to {MAX_SPDM_MESSAGE} bytes without chunks."
     ));
 
     // NEGOTIATE_ALGORITHMS of SPDM 1.2 with no algorithm structures:
@@ -382,13 +395,21 @@ async fn run(host: Host) -> Result<(), String> {
         usize::from(u16::from_le_bytes([response[4], response[5]])),
         response.len(),
     )?;
-    // The responder has no measurements, so it selects no measurement
-    // specification and no measurement hash.
-    expect_eq("MeasurementSpecificationSel", response[6], 0)?;
-    expect_eq("MeasurementHashAlgo", u32_at(&response, 8), 0)?;
+    expect_eq(
+        "MeasurementSpecificationSel",
+        response[6],
+        DMTF_MEASUREMENT_SPEC,
+    )?;
+    expect_eq(
+        "MeasurementHashAlgo",
+        u32_at(&response, 8),
+        MEASUREMENT_HASH_SHA_384,
+    )?;
     expect_eq("BaseAsymSel", u32_at(&response, 12), ECDSA_P384)?;
     expect_eq("BaseHashSel", u32_at(&response, 16), SHA_384)?;
-    host.note("The responder selected ECDSA P-384 and SHA-384.");
+    host.note(
+        "The responder selected ECDSA P-384 and SHA-384, the DMTF measurement specification and SHA-384 for measurements.",
+    );
 
     // DIGESTS: [version][code][param1][param2 = slot mask][digest per slot]
     host.step("GET_DIGESTS");

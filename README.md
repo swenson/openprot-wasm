@@ -188,10 +188,10 @@ changes, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
 and `cargo clippy --target wasm32-unknown-unknown -- -D warnings` in
 `emulator/`.
 
-All ten scenarios pass on the host and in Firefox. A scenario runs for 14 to
-26 million emulated cycles, and `pldm` for 45 million. Headless Firefox ran
-0.3 to 0.5 million cycles per second on the machine this was developed on. A
-scenario took 30 to 70 seconds, and `pldm` 135 seconds.
+All ten scenarios pass on the host and in Firefox. A scenario runs for 16 to
+34 million emulated cycles, and `pldm` for 41 million. Headless Firefox ran
+0.9 to 1.1 million cycles per second on the machine this was developed on. A
+scenario took 15 to 34 seconds, and `pldm` 44 seconds.
 
 ## Adding a scenario
 
@@ -255,13 +255,12 @@ For a test with a host side, port the host test to a driver.
 
 ## Sources and versions
 
-At the OpenPRoT revision that `scenarios.json` pins (`93c302a4`), a scenario
+At the OpenPRoT revision that `scenarios.json` pins (`34e3d853`), a scenario
 runs:
 
-- the Caliptra ROM, FMC and runtime built from caliptra-sw's 2.1.3 sources
-  (tag `fw-2.1.3`);
-- the MCU ROM built from caliptra-mcu-sw at tag `rt-sdk-2.1.1`, the Runtime
-  SDK 2.1.1 release;
+- the Caliptra ROM, FMC and runtime built from caliptra-sw `757b7445`, the
+  Caliptra 2.1 revision that caliptra-mcu-sw's `main-2.1` branch pins;
+- the MCU ROM built from caliptra-mcu-sw `56adb3ec` on `main-2.1`;
 - the scenario's OpenPRoT test image as the MCU firmware.
 
 OpenPRoT compiles all of them itself, with Bazel. The caliptra-sw and
@@ -269,47 +268,41 @@ caliptra-mcu-sw revisions are its pins in `third_party/caliptra/versions.bzl`.
 
 | Image | Built from | Source version |
 | --- | --- | --- |
-| Caliptra ROM | chipsalliance/caliptra-sw `b99535de` (tag `fw-2.1.3`) | 2.1.3 |
-| Caliptra FMC | chipsalliance/caliptra-sw `b99535de` | 2.1.3 |
-| Caliptra runtime | chipsalliance/caliptra-sw `b99535de` | 2.1.3 |
-| MCU ROM | chipsalliance/caliptra-mcu-sw `8c9c8ff2` (tag `rt-sdk-2.1.1`) | has none |
-| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `93c302a4` | has none |
+| Caliptra ROM | chipsalliance/caliptra-sw `757b7445` | 2.1.3 |
+| Caliptra FMC | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
+| Caliptra runtime | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
+| MCU ROM | chipsalliance/caliptra-mcu-sw `56adb3ec` | has none |
+| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `34e3d853` | has none |
 
 The OpenPRoT revision identifies the MCU firmware.
 
 The source version of the ROM, the FMC and the runtime is each one's constant
 in caliptra-sw's `builder/src/version.rs` (`ROM_VERSION_*`, `FMC_VERSION_*`
-and `RUNTIME_VERSION_*`). OpenPRoT stamps the images with these constants, so
-the ROM, the FMC and the runtime report 2.1.3 in Caliptra's `CPTRA_FW_REV_ID`
-registers.
-
-The Caliptra ROM is not caliptra-sw's released ROM binary. OpenPRoT compiles
-it from the `fw-2.1.3` commit, and caliptra-sw's ROM release tag `rom-2.1.3-1`
-is a different commit.
+and `RUNTIME_VERSION_*`). OpenPRoT stamps the images with these constants, and
+the ROM, the FMC and the runtime report them in Caliptra's `CPTRA_FW_REV_ID`
+registers. The images are not caliptra-sw's released binaries, and
+`757b7445` has no release tag.
 
 caliptra-mcu-sw releases its ROM and its runtime separately, as a ROM SDK
-(tags `rom-sdk-*`) and a Runtime SDK (tags `rt-sdk-*`). OpenPRoT pins the
-Runtime SDK 2.1.1 tag and builds the MCU ROM from that revision too. The MCU
-ROM has no version number, and that revision is not a ROM SDK release: it is
-later than ROM SDK 2.1.0 and earlier than ROM SDK 2.1.1. The revision is what
-identifies the MCU ROM.
+(tags `rom-sdk-*`) and a Runtime SDK (tags `rt-sdk-*`). OpenPRoT pins a
+`main-2.1` revision with no tag, and the MCU ROM has no version number, so
+the revision is what identifies the MCU ROM.
 
 `build.sh` reads the pins and the source versions from the OpenPRoT checkout,
 and the page lists them under "Images and versions".
 
-The emulator, which runs these images, is built from other revisions:
+The emulator, which runs these images, is built from the same revisions:
 
 | Part of the emulator | Repository | Revision |
 | --- | --- | --- |
-| MCU and subsystem model | [swenson/caliptra-mcu-sw](https://github.com/swenson/caliptra-mcu-sw/tree/wasm32-main-2.1-pr2379) `wasm32-main-2.1-pr2379` | `81c58651` |
-| Caliptra core model | chipsalliance/caliptra-sw `main` | `757b7445` |
+| MCU and subsystem model | chipsalliance/caliptra-mcu-sw `main-2.1` | `56adb3ec` |
+| Caliptra core model | chipsalliance/caliptra-sw | `757b7445` |
 
-The emulator's revisions are the ones caliptra-wasm uses for Caliptra 2.1,
-which build for wasm32. They do not change the images in the table above. The
-emulator's caliptra-mcu-sw revision is 67 commits after OpenPRoT's pin
-(`8c9c8ff2`), on the same `main-2.1` branch.
-OpenPRoT's own tests run the same images on the emulator at its pin, so a
-result here can differ from theirs.
+caliptra-mcu-sw takes its caliptra-sw crates from a submodule at the
+revision for the latest Caliptra hardware. `emulator/Cargo.toml` patches them
+to `757b7445`, and `emulator/.cargo/config.toml` sets `CALIPTRA_HW_REV=2.1`,
+as OpenPRoT's build does. OpenPRoT's own tests patch the emulator further
+(see Limits), so a result here can differ from theirs.
 
 ## Limits
 
@@ -320,8 +313,12 @@ result here can differ from theirs.
 - Caliptra and the MCU print to one UART stream, so lines that they print at
   the same time interleave. `Host::wait_for_log` therefore also accepts a
   line that has characters of another line mixed into it.
-- The `spdm` and `pldm` drivers match the host tests at the pinned OpenPRoT
-  revision. When a test changes, its driver has to follow.
+- The `spdm` and `pldm` drivers follow the host tests at the pinned OpenPRoT
+  revision, with two parts not yet ported. The `spdm` host test also reads
+  the responder's signed measurements with `GET_MEASUREMENTS` and
+  `CHUNK_GET` and checks the quote of Caliptra's PCRs in them. The `pldm`
+  host file has a second test, in which the device gives up on a request
+  that the update agent never answers.
 - OpenPRoT's other host-driven VeeR tests have no driver yet: `mctp_i3c`,
   `i3c_service`, `rx_timing`, `mcu_mbox`, `runtime` and `ocp_recovery`.
 - The certificate chain analysis is the output of caliptra-dpe's tool as it
