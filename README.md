@@ -47,8 +47,23 @@ The three drivers:
   the key in the leaf certificate. The driver's nonce is fixed, as in the
   host test; a requester in use sends a random one.
 
-  Last, the driver checks that the responder refuses `GET_CERTIFICATE` and
+  The driver then reads the measurements with `GET_MEASUREMENTS`. The
+  responder has one measurement, a quote of Caliptra's PCRs. The signed
+  `MEASUREMENTS` response (1985 bytes) is larger than the 1024 bytes that
+  the responder sends in one message, so the responder answers
+  `LargeResponse` and the driver reads the response in chunks with
+  `CHUNK_GET`. The driver checks that the key of the leaf certificate signed
+  the response, that the digest in the quote is the SHA-512 hash of the PCRs
+  and the quote's nonce, cut to 48 bytes, and that the key of the FMC alias
+  certificate signed that digest. Caliptra hashes the bytes of the nonce in
+  a different order in the emulator and on the FPGA; the driver uses the
+  emulator's.
+
+  The driver then checks that the responder refuses `GET_CERTIFICATE` and
   `CHALLENGE` for an empty slot and still answers `GET_VERSION` afterwards.
+  Last, it negotiates a new connection with a `DataTransferSize` of 1000
+  bytes, for which the signature of `MEASUREMENTS` starts in one chunk and
+  ends in the next, and checks the signature again.
 - `pldm` is a PLDM update agent. It follows OpenPRoT's
   `target/veer/tests/pldm/host_test.rs`. The update is the SoC manifest and
   the MCU firmware of a second image, `//target/veer/tests/pldm/updated`.
@@ -314,11 +329,9 @@ as OpenPRoT's build does. OpenPRoT's own tests patch the emulator further
   the same time interleave. `Host::wait_for_log` therefore also accepts a
   line that has characters of another line mixed into it.
 - The `spdm` and `pldm` drivers follow the host tests at the pinned OpenPRoT
-  revision, with two parts not yet ported. The `spdm` host test also reads
-  the responder's signed measurements with `GET_MEASUREMENTS` and
-  `CHUNK_GET` and checks the quote of Caliptra's PCRs in them. The `pldm`
-  host file has a second test, in which the device gives up on a request
-  that the update agent never answers.
+  revision. When a test changes, its driver has to follow. The `pldm` host
+  file also has a second test, in which the device gives up on a request
+  that the update agent never answers. It has no driver.
 - OpenPRoT's other host-driven VeeR tests have no driver yet: `mctp_i3c`,
   `i3c_service`, `rx_timing`, `mcu_mbox`, `runtime` and `ocp_recovery`.
 - The certificate chain analysis is the output of caliptra-dpe's tool as it

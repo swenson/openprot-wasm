@@ -12,6 +12,7 @@
 //! issuer's key, and [`key_signed`] checks a signature of a message with a
 //! certificate's key.
 
+use p384::ecdsa::signature::hazmat::PrehashVerifier;
 use p384::ecdsa::signature::Verifier;
 use p384::ecdsa::{Signature, VerifyingKey};
 use serde::Serialize;
@@ -531,6 +532,22 @@ pub fn key_signed(certificate: &[u8], message: &[u8], signature: &[u8]) -> Resul
         return Ok(false);
     };
     Ok(key.verify(message, &signature).is_ok())
+}
+
+/// Whether `signature` is a valid ECDSA signature of `digest`, a hash that
+/// the signer computed, for the public key of the DER-encoded `certificate`.
+/// The signature is `r` then `s`, 48 bytes each. Fails unless the key is on
+/// P-384.
+pub fn key_signed_digest(
+    certificate: &[u8],
+    digest: &[u8],
+    signature: &[u8],
+) -> Result<bool, String> {
+    let key = verifying_key(certificate)?;
+    let Ok(signature) = Signature::from_slice(signature) else {
+        return Ok(false);
+    };
+    Ok(key.verify_prehash(digest, &signature).is_ok())
 }
 
 /// Whether the signature of `certificate` verifies with the public key of

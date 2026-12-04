@@ -7,7 +7,7 @@
     {
       "id": "spdm",
       "title": "SPDM responder",
-      "description": "The host is an SPDM requester. It sends GET_VERSION, GET_CAPABILITIES and NEGOTIATE_ALGORITHMS to the responder as MCTP messages over I3C. It then reads the certificate chain of slot 0 with GET_DIGESTS and GET_CERTIFICATE and checks the chain's hashes and signatures. It sends CHALLENGE and checks that the key of the last certificate signed CHALLENGE_AUTH. Last, it checks that the responder refuses GET_CERTIFICATE and CHALLENGE for an empty slot, and still answers GET_VERSION.",
+      "description": "The host is an SPDM requester. It sends GET_VERSION, GET_CAPABILITIES and NEGOTIATE_ALGORITHMS to the responder as MCTP messages over I3C. It then reads the certificate chain of slot 0 with GET_DIGESTS and GET_CERTIFICATE and checks the chain's hashes and signatures. It sends CHALLENGE and checks that the key of the last certificate signed CHALLENGE_AUTH. It reads the signed measurements with GET_MEASUREMENTS and CHUNK_GET, checks their signature and checks the quote of Caliptra's PCRs that they hold. It checks that the responder refuses GET_CERTIFICATE and CHALLENGE for an empty slot, and still answers GET_VERSION. Last, it reads the measurements again with chunks that split the signature.",
       "image": "//target/veer/tests/spdm:spdm_image",
       "driver": "spdm"
     },
