@@ -134,8 +134,8 @@ sockets, so two things differ from those tests:
 - The host reaches the MCU's I3C target through its queues in the emulator
   (`emulator/src/i3c.rs`), where the host tests use a TCP socket and a
   controller thread.
-- A driver is an `async fn`. The page runs the emulator for a batch of cycles
-  per animation frame, and the driver is polled every 500 cycles, so a driver
+- A driver is an `async fn`. The page runs the emulator for 30 ms in each
+  animation frame, and the driver is polled every 500 cycles, so a driver
   waits by awaiting and the page stays responsive. `emulator/src/host.rs` has
   what a driver can await: a number of cycles, a line in the log, the end of
   the boot, the firmware's exit.
@@ -205,8 +205,8 @@ and `cargo clippy --target wasm32-unknown-unknown -- -D warnings` in
 
 All ten scenarios pass on the host and in Firefox. A scenario runs for 16 to
 34 million emulated cycles, and `pldm` for 41 million. Headless Firefox ran
-1.0 to 1.1 million cycles per second on the machine this was developed on. A
-scenario took 15 to 35 seconds, and `pldm` 42 seconds.
+2.2 to 2.5 million cycles per second on the machine this was developed on. A
+scenario took 7 to 15 seconds, and `pldm` 19 seconds.
 
 ## Benchmarks
 

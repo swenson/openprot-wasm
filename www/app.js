@@ -29,11 +29,11 @@ const analysisSourceEl = $("analysis-source");
 const analysisDetailsEl = $("analysis-details");
 const analysisBodyEl = $("analysis-body");
 
-// The emulator runs in the page's thread, a batch of cycles per animation
-// frame. The batch is sized so that a frame takes about this long.
-const FRAME_BUDGET_MS = 12;
-const MIN_BATCH = 5_000;
-const MAX_BATCH = 2_000_000;
+// The emulator runs in the page's thread. Each animation frame runs it in
+// batches until this much time has passed, so the page redraws and takes
+// input about 30 times a second.
+const FRAME_BUDGET_MS = 30;
+const BATCH_CYCLES = 2_000;
 
 // The UART pane keeps this many characters.
 const MAX_UART_CHARS = 400_000;
@@ -45,7 +45,6 @@ let scenarios = [];
 let emulator = null;
 let running = false;
 let finished = false;
-let batch = 50_000;
 let currentStep = null;
 let startedAt = 0;
 let runId = 0;
@@ -648,12 +647,10 @@ function frame(id) {
   if (!running || id !== runId) return;
   let status;
   try {
-    const before = performance.now();
-    emulator.run(batch);
-    const elapsed = performance.now() - before;
-    if (elapsed > 0) {
-      batch = Math.round(Math.min(MAX_BATCH, Math.max(MIN_BATCH, (batch * FRAME_BUDGET_MS) / elapsed)));
-    }
+    const deadline = performance.now() + FRAME_BUDGET_MS;
+    do {
+      emulator.run(BATCH_CYCLES);
+    } while (performance.now() < deadline);
     status = drain();
   } catch (e) {
     // A panic in the emulator leaves the module unusable.
