@@ -205,8 +205,8 @@ and `cargo clippy --target wasm32-unknown-unknown -- -D warnings` in
 
 All ten scenarios pass on the host and in Firefox. A scenario runs for 16 to
 34 million emulated cycles, and `pldm` for 41 million. Headless Firefox ran
-0.9 to 1.1 million cycles per second on the machine this was developed on. A
-scenario took 15 to 34 seconds, and `pldm` 44 seconds.
+1.0 to 1.1 million cycles per second on the machine this was developed on. A
+scenario took 15 to 35 seconds, and `pldm` 42 seconds.
 
 ## Adding a scenario
 
@@ -270,7 +270,7 @@ For a test with a host side, port the host test to a driver.
 
 ## Sources and versions
 
-At the OpenPRoT revision that `scenarios.json` pins (`34e3d853`), a scenario
+At the OpenPRoT revision that `scenarios.json` pins (`ac9c1c3c`), a scenario
 runs:
 
 - the Caliptra ROM, FMC and runtime built from caliptra-sw `757b7445`, the
@@ -287,7 +287,7 @@ caliptra-mcu-sw revisions are its pins in `third_party/caliptra/versions.bzl`.
 | Caliptra FMC | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
 | Caliptra runtime | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
 | MCU ROM | chipsalliance/caliptra-mcu-sw `56adb3ec` | has none |
-| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `34e3d853` | has none |
+| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `ac9c1c3c` | has none |
 
 The OpenPRoT revision identifies the MCU firmware.
 
@@ -306,18 +306,27 @@ the revision is what identifies the MCU ROM.
 `build.sh` reads the pins and the source versions from the OpenPRoT checkout,
 and the page lists them under "Images and versions".
 
-The emulator, which runs these images, is built from the same revisions:
+The emulator, which runs these images, is built from these revisions:
 
 | Part of the emulator | Repository | Revision |
 | --- | --- | --- |
-| MCU and subsystem model | chipsalliance/caliptra-mcu-sw `main-2.1` | `56adb3ec` |
-| Caliptra core model | chipsalliance/caliptra-sw | `757b7445` |
+| MCU and subsystem model | chipsalliance/caliptra-mcu-sw `main-2.1` | `736b355c` |
+| Caliptra core model | [swenson/caliptra-sw](https://github.com/swenson/caliptra-sw/tree/wasm32-2.1-pr4500) `wasm32-2.1-pr4500` | `feb0aef9` |
+
+The caliptra-mcu-sw revision is the head of `main-2.1` on 2026-12-08, 19
+commits after OpenPRoT's pin (`56adb3ec`). The caliptra-sw branch is
+`757b7445`, the revision the images are built from, with the emulator speedup
+of chipsalliance/caliptra-sw#4500 cherry-picked. caliptra-sw `main` has that
+speedup, but its emulator stops when firmware starts an ML-KEM operation, or
+an ML-DSA key generation or signing, without writing `ABR_ENTROPY` first
+(#4479). The Caliptra ROM of `757b7445` does not write it.
 
 caliptra-mcu-sw takes its caliptra-sw crates from a submodule at the
 revision for the latest Caliptra hardware. `emulator/Cargo.toml` patches them
-to `757b7445`, and `emulator/.cargo/config.toml` sets `CALIPTRA_HW_REV=2.1`,
-as OpenPRoT's build does. OpenPRoT's own tests patch the emulator further
-(see Limits), so a result here can differ from theirs.
+to the branch above, and `emulator/.cargo/config.toml` sets
+`CALIPTRA_HW_REV=2.1`, as OpenPRoT's build does. OpenPRoT's own tests run the
+images on the emulator at its pins, patched further (see Limits), so a result
+here can differ from theirs.
 
 ## Limits
 

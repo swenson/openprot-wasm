@@ -1,7 +1,7 @@
 {
   "openprot": {
     "repo": "https://github.com/OpenPRoT/openprot",
-    "rev": "34e3d853e094cbc525eb266ab0fd23672588d333"
+    "rev": "ac9c1c3cca7117969540ef95dfde304bef8ac487"
   },
   "scenarios": [
     {

@@ -26,14 +26,19 @@ sha2 = "0.10"
 x509-cert = { version = "0.2", default-features = false }
 p384 = { version = "0.13", default-features = false, features = ["ecdsa", "sha384"] }
 
-# The emulator, at OpenPRoT's caliptra-sw and caliptra-mcu-sw pins
-# (third_party/caliptra/versions.bzl). The caliptra-sw revision is
-# caliptra-mcu-sw's Core revision for Caliptra 2.1 (core/versions.toml).
-caliptra-hw-model = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963", default-features = false }
-caliptra-hw-model-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-mcu-hw-model = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", package = "caliptra-mcu-hw-model", default-features = false }
-mcu-emulator-periph = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", package = "caliptra-mcu-emulator-periph" }
-mcu-testing-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "56adb3ec0edc5228d347ed67ee2deb75273ac0b8", package = "caliptra-mcu-testing-common" }
+# The emulator. caliptra-mcu-sw is on main-2.1. caliptra-sw is the
+# wasm32-2.1-pr4500 branch of swenson/caliptra-sw: caliptra-mcu-sw's Core
+# revision for Caliptra 2.1 (757b7445, core/versions.toml), which OpenPRoT's
+# images are built from, and the emulator speedup of
+# chipsalliance/caliptra-sw#4500. caliptra-sw main has #4500, but its
+# emulator requires a ROM that writes ABR_ENTROPY before ML-KEM operations
+# and ML-DSA key generation and signing (#4479), which the 757b7445 ROM does
+# not.
+caliptra-hw-model = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6", default-features = false }
+caliptra-hw-model-types = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+mcu-hw-model = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "736b355cd9d878987e6deb190fbeeac9ab7c05c4", package = "caliptra-mcu-hw-model", default-features = false }
+mcu-emulator-periph = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "736b355cd9d878987e6deb190fbeeac9ab7c05c4", package = "caliptra-mcu-emulator-periph" }
+mcu-testing-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "736b355cd9d878987e6deb190fbeeac9ab7c05c4", package = "caliptra-mcu-testing-common" }
 
 # caliptra-cfi-lib uses inline assembly that does not build for wasm32. CFI
 # hardens firmware; the emulator does not need it.
@@ -52,24 +57,24 @@ opt-level = 3
 # core/caliptra-sw submodule, whose commit is the one for the latest
 # hardware revision. Use the caliptra-sw revision above instead.
 [patch."https://github.com/chipsalliance/caliptra-mcu-sw"]
-caliptra-api = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-api-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-auth-man-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-drivers = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-emu-bus = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-emu-cpu = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-emu-crypto = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-emu-derive = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-emu-periph = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-emu-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-error = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-hw-model = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-hw-model-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-image-fake-keys = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-image-gen = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-image-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-lms-types = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-okref = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-registers = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-registers-latest = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
-caliptra-ureg = { git = "https://github.com/chipsalliance/caliptra-sw", rev = "757b7445b18483d624612f03b195cbff2b415963" }
+caliptra-api = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-api-types = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-auth-man-types = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-drivers = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-emu-bus = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-emu-cpu = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-emu-crypto = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-emu-derive = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-emu-periph = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-emu-types = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-error = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-hw-model = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-hw-model-types = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-image-fake-keys = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-image-gen = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-image-types = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-lms-types = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-okref = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-registers = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-registers-latest = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
+caliptra-ureg = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
