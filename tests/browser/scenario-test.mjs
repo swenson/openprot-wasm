@@ -65,7 +65,14 @@ const PAGE_STATE = `({
   uart: document.getElementById("uart").textContent,
   images: document.getElementById("images").tBodies[0].innerText,
   coloredSpans: document.querySelectorAll('#uart span[class*="ansi-fg-"]').length,
+  frames: window.frameCount ?? 0,
 })`;
+
+// Counts the page's animation frames in window.frameCount.
+const COUNT_FRAMES = `(window.frameCount = 0, requestAnimationFrame(function count() {
+  window.frameCount++;
+  requestAnimationFrame(count);
+}), true)`;
 
 // The certificates that a scenario's driver reports, by scenario id.
 const CERTIFICATES = {
@@ -115,6 +122,7 @@ async function runScenario(bidi, context, baseUrl, pageErrors, scenario, args) {
   if (st.selected !== id) throw new Error(`${id}: the page selected ${st.selected}`);
 
   await bidi.eval(context, `(document.getElementById("run").click(), true)`);
+  await bidi.eval(context, COUNT_FRAMES);
 
   const save = async () => {
     if (!args.outDir) return;
@@ -141,9 +149,15 @@ async function runScenario(bidi, context, baseUrl, pageErrors, scenario, args) {
 
   const started = Date.now();
   let shown = 0;
+  // Until the page reports the result: the time, and the page's animation
+  // frames per second.
+  let seconds = 0;
+  let framesPerSecond = 0;
   for (;;) {
     await sleep(1000);
     st = await bidi.eval(context, PAGE_STATE);
+    seconds = (Date.now() - started) / 1000;
+    framesPerSecond = st.frames / seconds;
     for (const step of st.steps.slice(shown)) console.log(`  step: ${step.name}`);
     shown = st.steps.length;
     if (st.state === "passed") break;
@@ -192,8 +206,10 @@ async function runScenario(bidi, context, baseUrl, pageErrors, scenario, args) {
   }
   if (pageErrors.length) await fail("the page logged an error");
   await save();
-  const seconds = ((Date.now() - started) / 1000).toFixed(0);
-  console.log(`PASS ${id}: ${st.steps.length} steps in ${seconds} s (${st.stats})`);
+  console.log(
+    `PASS ${id}: ${st.steps.length} steps in ${seconds.toFixed(0)} s` +
+      ` (${st.stats}, ${framesPerSecond.toFixed(0)} frames/s)`,
+  );
 }
 
 const args = parseArgs(process.argv.slice(2));

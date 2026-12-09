@@ -208,6 +208,23 @@ All ten scenarios pass on the host and in Firefox. A scenario runs for 16 to
 1.0 to 1.1 million cycles per second on the machine this was developed on. A
 scenario took 15 to 35 seconds, and `pldm` 42 seconds.
 
+## Benchmarks
+
+`tests/bench/scenario-bench.mjs` runs the scenarios on the emulator's WASM
+module in Node (V8), with no page around them. It prints each scenario's
+emulated cycles, its time and its speed in MHz (million emulated cycles per
+second).
+
+```sh
+# --scenario spdm runs one; --runs N sets the runs per scenario, of which the
+# best is reported; --pkg DIR benchmarks another build of the module.
+node tests/bench/scenario-bench.mjs
+```
+
+`cargo test -- --nocapture` prints the time and the speed of each scenario on
+the host. The browser test prints the page's speed for each scenario, which
+the page shows next to the cycle count, and its animation frames per second.
+
 ## Adding a scenario
 
 For an image that tests itself, add an entry to `scenarios.json` with the
@@ -266,6 +283,7 @@ For a test with a host side, port the host test to a driver.
   `app.js` names the versions of marked and Mermaid that the certificate
   chain analysis loads.
 - `tests/browser/`: the browser test and its WebDriver BiDi harness.
+- `tests/bench/`: the benchmark of the WASM module in Node.
 - `.github/workflows/pages.yml`: builds, tests and deploys the site.
 
 ## Sources and versions

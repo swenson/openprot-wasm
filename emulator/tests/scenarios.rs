@@ -6,6 +6,7 @@
 //! `SCENARIOS` (ids separated by spaces) limits the run to some of them.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use openprot_wasm::host::EventKind;
 use openprot_wasm::machine::{BootImages, Machine, State};
@@ -14,7 +15,7 @@ use openprot_wasm::parse_vendor_pk_hash;
 /// The most cycles a scenario may take.
 const MAX_CYCLES: u64 = 1_000_000_000;
 
-/// Cycles per call to `Machine::run`, about what the page runs per frame.
+/// Cycles per call to `Machine::run`.
 const BATCH_CYCLES: u32 = 200_000;
 
 /// Cycles to keep the emulator running after the scenario has passed.
@@ -58,6 +59,7 @@ fn run_scenario(scenario: &serde_json::Value) {
         let _ = std::fs::remove_file(flash);
     }
     let mut machine = Machine::new(&images, scenario["driver"].as_str().unwrap()).unwrap();
+    let started = Instant::now();
 
     let mut uart = String::new();
     let mut passed_at = None;
@@ -100,7 +102,12 @@ fn run_scenario(scenario: &serde_json::Value) {
                 tail()
             ),
             State::Passed if passed_at.is_none() => {
-                println!("[{id}] passed after {} cycles", machine.cycles());
+                let seconds = started.elapsed().as_secs_f64();
+                println!(
+                    "[{id}] passed after {} cycles in {seconds:.2} s ({:.2} MHz)",
+                    machine.cycles(),
+                    machine.cycles() as f64 / seconds / 1e6
+                );
                 passed_at = Some(machine.cycles());
             }
             _ => {}
