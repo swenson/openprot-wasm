@@ -46,7 +46,7 @@ mcu-testing-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw",
 caliptra-cfi-lib = { path = "cfi-shim" }
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 
 # The host tests run the emulator for tens of millions of cycles.
