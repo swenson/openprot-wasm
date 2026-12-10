@@ -12,21 +12,21 @@ of the test that OpenPRoT runs on the host, here compiled into the page.
 
 | Id | Scenario | Image | Host driver |
 | --- | --- | --- | --- |
-| `spdm` | SPDM responder | `//target/veer/tests/spdm:spdm_image` | `spdm` |
-| `pldm` | PLDM firmware update | `//target/veer/tests/pldm:pldm_image` | `pldm` |
-| `flash` | Flash driver | `//target/veer/tests/flash:flash` | `on-device` |
-| `flash-service` | Flash service | `//target/veer/tests/flash_service:flash_service` | `on-device` |
-| `sha` | SHA driver | `//target/veer/tests/sha:sha` | `on-device` |
-| `rng` | RNG driver | `//target/veer/tests/rng:rng` | `on-device` |
-| `ecdsa` | ECDSA driver | `//target/veer/tests/ecdsa:ecdsa` | `on-device` |
-| `dpe` | DPE driver | `//target/veer/tests/dpe:dpe` | `on-device` |
-| `mci` | MCI driver | `//target/veer/tests/mci:mci` | `on-device` |
-| `handoff` | ROM handoff table | `//target/veer/tests/handoff:handoff` | `on-device` |
+| `spdm` | SPDM responder | `//product/caliptra_mcu/tests/spdm:spdm_image` | `spdm` |
+| `pldm` | PLDM firmware update | `//product/caliptra_mcu/tests/pldm:pldm_image` | `pldm` |
+| `flash` | Flash driver | `//product/caliptra_mcu/tests/flash:flash` | `on-device` |
+| `flash-service` | Flash service | `//product/caliptra_mcu/tests/flash_service:flash_service` | `on-device` |
+| `sha` | SHA driver | `//product/caliptra_mcu/tests/sha:sha` | `on-device` |
+| `rng` | RNG driver | `//product/caliptra_mcu/tests/rng:rng` | `on-device` |
+| `ecdsa` | ECDSA driver | `//product/caliptra_mcu/tests/ecdsa:ecdsa` | `on-device` |
+| `dpe` | DPE driver | `//product/caliptra_mcu/tests/dpe:dpe` | `on-device` |
+| `mci` | MCI driver | `//product/caliptra_mcu/tests/mci:mci` | `on-device` |
+| `handoff` | ROM handoff table | `//product/caliptra_mcu/tests/handoff:handoff` | `on-device` |
 
 The three drivers:
 
 - `spdm` is an SPDM requester. It follows OpenPRoT's
-  `target/veer/tests/spdm/host_test.rs`: it sends `GET_VERSION`,
+  `product/caliptra_mcu/tests/spdm/host_test.rs`: it sends `GET_VERSION`,
   `GET_CAPABILITIES` and `NEGOTIATE_ALGORITHMS` as MCTP messages over I3C and
   checks the responses. It then reads the certificate chain of slot 0 with
   `GET_DIGESTS` and `GET_CERTIFICATE`. The chain is Caliptra's LDevID, FMC
@@ -65,8 +65,8 @@ The three drivers:
   bytes, for which the signature of `MEASUREMENTS` starts in one chunk and
   ends in the next, and checks the signature again.
 - `pldm` is a PLDM update agent. It follows OpenPRoT's
-  `target/veer/tests/pldm/host_test.rs`. The update is the SoC manifest and
-  the MCU firmware of a second image, `//target/veer/tests/pldm/updated`.
+  `product/caliptra_mcu/tests/pldm/host_test.rs`. The update is the SoC manifest and
+  the MCU firmware of a second image, `//product/caliptra_mcu/tests/pldm/updated`.
   The driver reads the device's identifiers and firmware parameters, starts
   the update (`RequestUpdate`, `PassComponentTable`), and for each of the
   two components sends `UpdateComponent` and answers the device's
@@ -235,7 +235,7 @@ For an image that tests itself, add an entry to `scenarios.json` with the
   "id": "wdt",
   "title": "Watchdog driver",
   "description": "What the page says about the scenario.",
-  "image": "//target/veer/tests/wdt:wdt",
+  "image": "//product/caliptra_mcu/tests/wdt:wdt",
   "driver": "on-device"
 }
 ```
@@ -288,7 +288,7 @@ For a test with a host side, port the host test to a driver.
 
 ## Sources and versions
 
-At the OpenPRoT revision that `scenarios.json` pins (`ac9c1c3c`), a scenario
+At the OpenPRoT revision that `scenarios.json` pins (`4cdfb85f`), a scenario
 runs:
 
 - the Caliptra ROM, FMC and runtime built from caliptra-sw `757b7445`, the
@@ -305,7 +305,7 @@ caliptra-mcu-sw revisions are its pins in `third_party/caliptra/versions.bzl`.
 | Caliptra FMC | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
 | Caliptra runtime | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
 | MCU ROM | chipsalliance/caliptra-mcu-sw `56adb3ec` | has none |
-| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `ac9c1c3c` | has none |
+| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `4cdfb85f` | has none |
 
 The OpenPRoT revision identifies the MCU firmware.
 
@@ -328,10 +328,10 @@ The emulator, which runs these images, is built from these revisions:
 
 | Part of the emulator | Repository | Revision |
 | --- | --- | --- |
-| MCU and subsystem model | chipsalliance/caliptra-mcu-sw `main-2.1` | `736b355c` |
+| MCU and subsystem model | chipsalliance/caliptra-mcu-sw `main-2.1` | `47d6c1bd` |
 | Caliptra core model | [swenson/caliptra-sw](https://github.com/swenson/caliptra-sw/tree/wasm32-2.1-pr4500) `wasm32-2.1-pr4500` | `feb0aef9` |
 
-The caliptra-mcu-sw revision is the head of `main-2.1` on 2026-12-08, 19
+The caliptra-mcu-sw revision is the head of `main-2.1` on 2026-12-10, 26
 commits after OpenPRoT's pin (`56adb3ec`). The caliptra-sw branch is
 `757b7445`, the revision the images are built from, with the emulator speedup
 of chipsalliance/caliptra-sw#4500 cherry-picked. caliptra-sw `main` has that
@@ -350,7 +350,7 @@ here can differ from theirs.
 
 - OpenPRoT patches its emulator so that a host test can fill and drain the
   recovery FIFO (`emulator_i3c_recovery_fifo.patch`).
-  `//target/veer/tests/ocp_recovery` needs that patch, and this emulator does
+  `//product/caliptra_mcu/tests/ocp_recovery` needs that patch, and this emulator does
   not have it.
 - Caliptra and the MCU print to one UART stream, so lines that they print at
   the same time interleave. `Host::wait_for_log` therefore also accepts a

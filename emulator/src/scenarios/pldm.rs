@@ -1,12 +1,12 @@
 // Licensed under the Apache-2.0 license
 
 //! Driver for OpenPRoT's VeeR PLDM firmware device image
-//! (`//target/veer/tests/pldm:pldm_image`): the PLDM update agent.
+//! (`//product/caliptra_mcu/tests/pldm:pldm_image`): the PLDM update agent.
 //!
-//! It follows `target/veer/tests/pldm/host_test.rs` in OpenPRoT. Each PLDM
+//! It follows `product/caliptra_mcu/tests/pldm/host_test.rs` in OpenPRoT. Each PLDM
 //! message goes to or comes from the device as an MCTP message over I3C. The
 //! update has two components, the boot files of a second image
-//! (`//target/veer/tests/pldm/updated`): its SoC manifest and its MCU
+//! (`//product/caliptra_mcu/tests/pldm/updated`): its SoC manifest and its MCU
 //! firmware. The driver:
 //!
 //! 1. reads the device's identifiers and firmware parameters
@@ -41,7 +41,7 @@ pub const DRIVER: Driver = Driver {
 };
 
 /// The device's EID and the host's (`OWN_EID` and `HOST_EID` in OpenPRoT's
-/// `target/veer/tests/mctp_i3c/ids.rs`).
+/// `product/caliptra_mcu/tests/mctp_i3c/ids.rs`).
 const DEVICE_EID: u8 = 8;
 const HOST_EID: u8 = 9;
 
@@ -59,7 +59,7 @@ const PACKET_BODY: usize = 240;
 const WRITE_GAP_CYCLES: u64 = 30_000;
 
 // What the firmware device reports about itself and logs
-// (`target/veer/tests/pldm/ids.rs` in OpenPRoT).
+// (`product/caliptra_mcu/tests/pldm/ids.rs` in OpenPRoT).
 const DEVICE_UUID: [u8; 16] = *b"OPRTveerpldmdemo";
 const RUNTIME_CLASSIFICATION: u16 = 0x000a;
 const RUNTIME_IDENTIFIER: u16 = 0x0001;

@@ -36,9 +36,9 @@ p384 = { version = "0.13", default-features = false, features = ["ecdsa", "sha38
 # not.
 caliptra-hw-model = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6", default-features = false }
 caliptra-hw-model-types = { git = "https://github.com/swenson/caliptra-sw", rev = "feb0aef96570132b5ed88bd83cd91a21b5290bc6" }
-mcu-hw-model = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "736b355cd9d878987e6deb190fbeeac9ab7c05c4", package = "caliptra-mcu-hw-model", default-features = false }
-mcu-emulator-periph = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "736b355cd9d878987e6deb190fbeeac9ab7c05c4", package = "caliptra-mcu-emulator-periph" }
-mcu-testing-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "736b355cd9d878987e6deb190fbeeac9ab7c05c4", package = "caliptra-mcu-testing-common" }
+mcu-hw-model = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", package = "caliptra-mcu-hw-model", default-features = false }
+mcu-emulator-periph = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", package = "caliptra-mcu-emulator-periph" }
+mcu-testing-common = { git = "https://github.com/chipsalliance/caliptra-mcu-sw", rev = "47d6c1bda2389583ff514eb5990233b3c89b6812", package = "caliptra-mcu-testing-common" }
 
 # caliptra-cfi-lib uses inline assembly that does not build for wasm32. CFI
 # hardens firmware; the emulator does not need it.

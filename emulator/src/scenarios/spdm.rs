@@ -1,9 +1,9 @@
 // Licensed under the Apache-2.0 license
 
 //! Driver for OpenPRoT's VeeR SPDM responder image
-//! (`//target/veer/tests/spdm:spdm_image`): the SPDM requester.
+//! (`//product/caliptra_mcu/tests/spdm:spdm_image`): the SPDM requester.
 //!
-//! It follows `target/veer/tests/spdm/host_test.rs` in OpenPRoT. Each SPDM
+//! It follows `product/caliptra_mcu/tests/spdm/host_test.rs` in OpenPRoT. Each SPDM
 //! request goes to the device as an MCTP message over I3C. The driver
 //! negotiates a connection (`GET_VERSION`, `GET_CAPABILITIES`,
 //! `NEGOTIATE_ALGORITHMS`) and checks each response. It then reads the digest
@@ -56,7 +56,7 @@ pub const DRIVER: Driver = Driver {
 };
 
 /// The device's EID and the host's (`OWN_EID` and `HOST_EID` in OpenPRoT's
-/// `target/veer/tests/mctp_i3c/ids.rs`).
+/// `product/caliptra_mcu/tests/mctp_i3c/ids.rs`).
 const DEVICE_EID: u8 = 8;
 const HOST_EID: u8 = 9;
 

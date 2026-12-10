@@ -60,7 +60,7 @@ impl Machine {
     /// Creates the machine, releases it from reset and starts `driver`.
     ///
     /// The model is set up as OpenPRoT's host tests set it up
-    /// (`target/veer/tooling/test_boot_files.rs`), except that booting does
+    /// (`product/caliptra_mcu/tooling/test_boot_files.rs`), except that booting does
     /// not block: the driver waits for the boot instead.
     pub fn new(images: &BootImages, driver: &str) -> Result<Self, String> {
         let driver =
