@@ -66,6 +66,13 @@ pub enum EventKind {
         /// The message bytes in hex.
         bytes: String,
     },
+    /// A value the host computed or checked, e.g. a secret of a session.
+    Value {
+        /// What the value is, e.g. "TH1".
+        name: String,
+        /// The value's bytes in hex.
+        bytes: String,
+    },
     /// How far a transfer is. A later event with the same `name` in the same
     /// step replaces the earlier one.
     Progress {
@@ -175,6 +182,15 @@ impl Host {
         self.event(EventKind::Message {
             direction,
             protocol: protocol.into(),
+            name: name.into(),
+            bytes: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+        });
+    }
+
+    /// Reports a value the driver computed or checked, for the page to show
+    /// in hex.
+    pub fn value(&self, name: &str, bytes: &[u8]) {
+        self.event(EventKind::Value {
             name: name.into(),
             bytes: bytes.iter().map(|b| format!("{b:02x}")).collect(),
         });

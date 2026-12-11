@@ -59,6 +59,19 @@ The three drivers:
   a different order in the emulator and on the FPGA; the driver uses the
   emulator's.
 
+  The driver then starts a session. It sends `KEY_EXCHANGE` with an ECDH
+  P-384 public key and checks that the key of the leaf certificate signed
+  `KEY_EXCHANGE_RSP`. It derives the handshake secrets from the ECDH shared
+  secret and the transcript, as the key schedule of SPDM 1.2 does, and
+  checks the `ResponderVerifyData` of the response. It sends `FINISH` in a
+  secured message, derives the data secrets, and sends `GET_MEASUREMENTS`
+  and `END_SESSION` in secured messages. A secured message is an MCTP
+  message of type 6: the session ID, a length, the AES-256-GCM ciphertext
+  and the tag. The page shows each secret that the driver derives, and each
+  SPDM message of the session both before encryption and as the secured
+  message. The driver's ECDH key is fixed, as in the host test; a requester
+  in use makes a new one for each session.
+
   The driver then checks that the responder refuses `GET_CERTIFICATE` and
   `CHALLENGE` for an empty slot and still answers `GET_VERSION` afterwards.
   Last, it negotiates a new connection with a `DataTransferSize` of 1000
@@ -288,12 +301,12 @@ For a test with a host side, port the host test to a driver.
 
 ## Sources and versions
 
-At the OpenPRoT revision that `scenarios.json` pins (`4cdfb85f`), a scenario
+At the OpenPRoT revision that `scenarios.json` pins (`7bafe381`), a scenario
 runs:
 
 - the Caliptra ROM, FMC and runtime built from caliptra-sw `757b7445`, the
   Caliptra 2.1 revision that caliptra-mcu-sw's `main-2.1` branch pins;
-- the MCU ROM built from caliptra-mcu-sw `56adb3ec` on `main-2.1`;
+- the MCU ROM built from caliptra-mcu-sw `47d6c1bd` on `main-2.1`;
 - the scenario's OpenPRoT test image as the MCU firmware.
 
 OpenPRoT compiles all of them itself, with Bazel. The caliptra-sw and
@@ -304,8 +317,8 @@ caliptra-mcu-sw revisions are its pins in `third_party/caliptra/versions.bzl`.
 | Caliptra ROM | chipsalliance/caliptra-sw `757b7445` | 2.1.3 |
 | Caliptra FMC | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
 | Caliptra runtime | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
-| MCU ROM | chipsalliance/caliptra-mcu-sw `56adb3ec` | has none |
-| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `4cdfb85f` | has none |
+| MCU ROM | chipsalliance/caliptra-mcu-sw `47d6c1bd` | has none |
+| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `7bafe381` | has none |
 
 The OpenPRoT revision identifies the MCU firmware.
 
@@ -331,8 +344,7 @@ The emulator, which runs these images, is built from these revisions:
 | MCU and subsystem model | chipsalliance/caliptra-mcu-sw `main-2.1` | `47d6c1bd` |
 | Caliptra core model | [swenson/caliptra-sw](https://github.com/swenson/caliptra-sw/tree/wasm32-2.1-pr4500) `wasm32-2.1-pr4500` | `feb0aef9` |
 
-The caliptra-mcu-sw revision is the head of `main-2.1` on 2026-12-10, 26
-commits after OpenPRoT's pin (`56adb3ec`). The caliptra-sw branch is
+The caliptra-mcu-sw revision is OpenPRoT's pin. The caliptra-sw branch is
 `757b7445`, the revision the images are built from, with the emulator speedup
 of chipsalliance/caliptra-sw#4500 cherry-picked. caliptra-sw `main` has that
 speedup, but its emulator stops when firmware starts an ML-KEM operation, or

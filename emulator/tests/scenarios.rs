@@ -79,6 +79,9 @@ fn run_scenario(scenario: &serde_json::Value) {
                     "[{id}] {:>11}   {direction:?} {protocol} {name}: {bytes}",
                     event.cycle
                 ),
+                EventKind::Value { name, bytes } => {
+                    println!("[{id}] {:>11}   {name}: {bytes}", event.cycle)
+                }
                 EventKind::Progress { name, done, total } => {
                     println!(
                         "[{id}] {:>11}   {name}: {done} of {total} bytes",

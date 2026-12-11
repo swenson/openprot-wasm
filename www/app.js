@@ -227,6 +227,13 @@ function addMessage(event) {
   addToStep(message);
 }
 
+// A value that the driver computed or checked, in hex.
+function addValue(event) {
+  const value = el("div", "message value", el("div", "message-head", `${event.name} (${event.bytes.length / 2} bytes)`));
+  value.append(code(spacedHex(event.bytes)));
+  addToStep(value);
+}
+
 // An element with a class and children (nodes or strings).
 function el(tag, className, ...children) {
   const node = document.createElement(tag);
@@ -500,6 +507,7 @@ function showEvents(events) {
     else if (event.kind === "note") addNote(event.text);
     else if (event.kind === "progress") showProgress(event);
     else if (event.kind === "message") addMessage(event);
+    else if (event.kind === "value") addValue(event);
     else if (event.kind === "certificate") addCertificate(event);
   }
 }

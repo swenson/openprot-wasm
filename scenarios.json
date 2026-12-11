@@ -1,13 +1,13 @@
 {
   "openprot": {
     "repo": "https://github.com/OpenPRoT/openprot",
-    "rev": "4cdfb85f5d798bc9caa865e3f18950b4e84d91f4"
+    "rev": "7bafe3813fe047a9538e6124641fc2e4483da5fd"
   },
   "scenarios": [
     {
       "id": "spdm",
       "title": "SPDM responder",
-      "description": "The host is an SPDM requester. It sends GET_VERSION, GET_CAPABILITIES and NEGOTIATE_ALGORITHMS to the responder as MCTP messages over I3C. It then reads the certificate chain of slot 0 with GET_DIGESTS and GET_CERTIFICATE and checks the chain's hashes and signatures. It sends CHALLENGE and checks that the key of the last certificate signed CHALLENGE_AUTH. It reads the signed measurements with GET_MEASUREMENTS and CHUNK_GET, checks their signature and checks the quote of Caliptra's PCRs that they hold. It checks that the responder refuses GET_CERTIFICATE and CHALLENGE for an empty slot, and still answers GET_VERSION. Last, it reads the measurements again with chunks that split the signature.",
+      "description": "The host is an SPDM requester. It sends GET_VERSION, GET_CAPABILITIES and NEGOTIATE_ALGORITHMS to the responder as MCTP messages over I3C. It then reads the certificate chain of slot 0 with GET_DIGESTS and GET_CERTIFICATE and checks the chain's hashes and signatures. It sends CHALLENGE and checks that the key of the last certificate signed CHALLENGE_AUTH. It reads the signed measurements with GET_MEASUREMENTS and CHUNK_GET, checks their signature and checks the quote of Caliptra's PCRs that they hold. It then starts a session: it sends KEY_EXCHANGE, checks the signature and the ResponderVerifyData of the response, derives the session secrets, and sends FINISH, GET_MEASUREMENTS and END_SESSION in secured messages. It checks that the responder refuses GET_CERTIFICATE and CHALLENGE for an empty slot, and still answers GET_VERSION. Last, it reads the measurements again with chunks that split the signature.",
       "image": "//product/caliptra_mcu/tests/spdm:spdm_image",
       "driver": "spdm"
     },

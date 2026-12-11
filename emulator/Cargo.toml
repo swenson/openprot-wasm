@@ -25,6 +25,7 @@ serde_json = "1"
 sha2 = "0.10"
 x509-cert = { version = "0.2", default-features = false }
 p384 = { version = "0.13", default-features = false, features = ["ecdsa", "sha384"] }
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 
 # The emulator. caliptra-mcu-sw is on main-2.1. caliptra-sw is the
 # wasm32-2.1-pr4500 branch of swenson/caliptra-sw: caliptra-mcu-sw's Core
