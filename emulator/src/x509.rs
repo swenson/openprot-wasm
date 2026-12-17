@@ -106,12 +106,39 @@ impl CertificateInfo {
     pub fn issuer_common_name(&self) -> Option<&str> {
         common_name(&self.issuer)
     }
+
+    /// The DICE TCB infos of the certificate, in its order.
+    pub fn tcb_infos(&self) -> impl Iterator<Item = TcbInfo<'_>> {
+        self.extensions
+            .iter()
+            .filter(|e| [TCG_DICE_TCB_INFO, TCG_DICE_MULTI_TCB_INFO].contains(&e.oid.as_str()))
+            .flat_map(|e| &e.groups)
+            .map(|fields| TcbInfo {
+                tcb_type: field(fields, "Type"),
+                fwid: field(fields, "FWID (SHA-384)"),
+            })
+    }
+}
+
+/// What a DICE TCB info says was measured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TcbInfo<'a> {
+    /// The type of the TCB, e.g. "MCFW".
+    pub tcb_type: Option<&'a str>,
+    /// The first SHA-384 digest of the firmware, in hex.
+    pub fwid: Option<&'a str>,
+}
+
+/// The value of the first field with this label.
+fn field<'a>(fields: &'a [Field], label: &str) -> Option<&'a str> {
+    fields
+        .iter()
+        .find(|field| field.label == label)
+        .map(|field| field.value.as_str())
 }
 
 fn common_name(name: &[Field]) -> Option<&str> {
-    name.iter()
-        .find(|field| field.label == "CN")
-        .map(|field| field.value.as_str())
+    field(name, "CN")
 }
 
 const ECDSA_WITH_SHA384: &str = "1.2.840.10045.4.3.3";
@@ -179,7 +206,7 @@ fn oid_and_name(oid: &ObjectIdentifier) -> String {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -595,11 +622,7 @@ mod tests {
     }
 
     fn value<'a>(fields: &'a [Field], label: &str) -> &'a str {
-        fields
-            .iter()
-            .find(|field| field.label == label)
-            .map(|field| field.value.as_str())
-            .unwrap_or_else(|| panic!("no field {label}"))
+        field(fields, label).unwrap_or_else(|| panic!("no field {label}"))
     }
 
     #[test]

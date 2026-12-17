@@ -9,6 +9,7 @@
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
+pub mod appraisal;
 pub mod host;
 pub mod i3c;
 pub mod machine;
@@ -16,7 +17,7 @@ pub mod mctp;
 pub mod scenarios;
 pub mod x509;
 
-use machine::{BootImages, Machine, State};
+use machine::{BootImages, Machine, State, Tamper};
 
 /// Parses the vendor PK hash of a `.boot_env` file: 96 hex digits.
 pub fn parse_vendor_pk_hash(hex: &str) -> Result<[u8; 48], String> {
@@ -87,6 +88,8 @@ impl Emulator {
     /// * `driver` - The name of the scenario driver (see `drivers`)
     /// * `update_soc_manifest`, `update_mcu_fw` - The SoC manifest and the
     ///   MCU firmware of the scenario's firmware update, if it has one
+    /// * `tamper` - What to flip a bit in before the run, if anything: a name
+    ///   that [`machine::Tamper::parse`] takes
     #[wasm_bindgen(constructor)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -99,6 +102,7 @@ impl Emulator {
         driver: &str,
         update_soc_manifest: Option<Vec<u8>>,
         update_mcu_fw: Option<Vec<u8>>,
+        tamper: Option<String>,
     ) -> Result<Emulator, JsValue> {
         console_error_panic_hook::set_once();
         let images = BootImages {
@@ -111,7 +115,12 @@ impl Emulator {
                 .map_err(|e| JsValue::from_str(&e))?,
             update: update_soc_manifest.as_deref().zip(update_mcu_fw.as_deref()),
         };
-        let machine = Machine::new(&images, driver).map_err(|e| JsValue::from_str(&e))?;
+        let machine = tamper
+            .as_deref()
+            .map(Tamper::parse)
+            .transpose()
+            .and_then(|tamper| Machine::new(&images, driver, tamper))
+            .map_err(|e| JsValue::from_str(&e))?;
         Ok(Emulator { machine })
     }
 
@@ -128,9 +137,10 @@ impl Emulator {
     /// The events the driver has reported since the last call, as a JSON
     /// array. Each has a `cycle` and a `kind`: `step` (with `name`), `note`
     /// (with `text`), `message` (with `direction`, `protocol`, `name` and
-    /// `bytes` in hex), `progress` (with `name`, `done` and `total`) or
+    /// `bytes` in hex), `progress` (with `name`, `done` and `total`),
     /// `certificate` (with `name` and `certificate`, an
-    /// [`x509::CertificateInfo`]).
+    /// [`x509::CertificateInfo`]) or `appraisal` (with `findings`, a list of
+    /// [`appraisal::Finding`]).
     pub fn take_events(&mut self) -> String {
         serde_json::to_string(&self.machine.take_events()).unwrap_or_default()
     }

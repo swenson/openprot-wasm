@@ -30,6 +30,10 @@
 //! hash of the PCRs and the nonce of the quote, and that the key of the FMC
 //! alias certificate signed the quote.
 //!
+//! The driver then compares the measurements in the certificates and in the
+//! quote with those of the images that the scenario booted
+//! ([`crate::appraisal`]). OpenPRoT's host test does not do this.
+//!
 //! The driver then starts a session. It sends `KEY_EXCHANGE` with an ECDH
 //! P-384 public key and checks that the key of the leaf certificate signed
 //! `KEY_EXCHANGE_RSP`. It derives the handshake secrets from the shared
@@ -62,6 +66,7 @@ use p384::elliptic_curve::sec1::ToEncodedPoint;
 use sha2::{Digest, Sha384, Sha512};
 
 use super::{Driver, ScenarioFuture, BOOT_TIMEOUT_CYCLES};
+use crate::appraisal::appraise;
 use crate::host::{Direction, Host};
 use crate::mctp::MctpHost;
 use crate::x509::{self, SignatureCheck};
@@ -940,6 +945,7 @@ async fn run(host: Host) -> Result<(), String> {
 
     // Each certificate but the first is issued by the one before it.
     let mut issuer: Option<(&str, &[u8], x509::CertificateInfo)> = None;
+    let mut described = Vec::new();
     for (name, der) in CHAIN_CERTIFICATES.iter().zip(&certificates) {
         let mut info = x509::describe(der).map_err(|e| format!("{name} certificate: {e}"))?;
         info.signature_check = match &issuer {
@@ -971,6 +977,7 @@ async fn run(host: Host) -> Result<(), String> {
             }
         };
         host.certificate(name, info.clone());
+        described.push((*name, info.clone()));
         issuer = Some((name, der, info));
     }
     host.note("Each certificate after the first is signed by the one before it.");
@@ -1181,6 +1188,27 @@ async fn run(host: Host) -> Result<(), String> {
     host.note(format!(
         "The key of the {fmc_alias_name} certificate signed the digest of the quote."
     ));
+
+    // The signatures show that the certificates and the quote come from one
+    // Caliptra. Its measurements say what it runs.
+    host.step("Compare the measurements with the expected firmware");
+    let findings = appraise(&host.reference_values()?, &described, pcrs);
+    host.appraisal(findings.clone());
+    host.note("The expected values are SHA-384 hashes that the driver computes from the images that the page loaded. The other measurements cover settings and fuses, and the driver has no expected value for them.");
+    host.note("The chain has no certificate of the IDevID, so this shows what the device runs and not which device it is.");
+    let mut failed: Vec<&str> = findings
+        .iter()
+        .filter(|finding| finding.is_failure())
+        .map(|finding| finding.component.as_str())
+        .collect();
+    failed.sort();
+    failed.dedup();
+    if !failed.is_empty() {
+        return Err(format!(
+            "the device does not run the expected firmware. No match for: {}",
+            failed.join(", ")
+        ));
+    }
 
     host.step("CHUNK_GET with no response left");
     let response = requester

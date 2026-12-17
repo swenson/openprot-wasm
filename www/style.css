@@ -246,6 +246,26 @@ button:disabled {
   color: var(--accent);
 }
 
+.appraisal .component {
+  font-weight: 600;
+}
+
+.appraisal .verdict {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.appraisal [data-verdict="match"] .verdict {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.appraisal [data-verdict="mismatch"] .verdict,
+.appraisal [data-verdict="missing"] .verdict {
+  color: var(--red);
+  font-weight: 600;
+}
+
 .table-wrap ~ .meta {
   margin-top: 10px;
 }

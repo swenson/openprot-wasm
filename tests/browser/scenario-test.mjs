@@ -6,7 +6,8 @@
 // Serves www/ on a local port, launches headless Firefox, drives it over
 // WebDriver BiDi (see harness.mjs), and for each scenario in
 // www/scenarios.json selects it and clicks Run, as a user would. The page
-// must report that the scenario passed.
+// must report that the scenario passed. It then tampers with the images of the
+// scenarios in TAMPERING, and the page must report who noticed.
 //
 // Usage:
 //   node tests/browser/scenario-test.mjs [--scenario ID]... [--timeout SECS] [--out DIR]
@@ -44,6 +45,7 @@ const PAGE_STATE = `({
   error: document.getElementById("error").hidden ? "" : document.getElementById("error").textContent,
   runDisabled: document.getElementById("run").disabled,
   selected: document.getElementById("scenario").value,
+  verdicts: [...document.querySelectorAll("#steps .appraisal tbody tr")].map((row) => row.dataset.verdict),
   steps: [...document.querySelectorAll("#steps .step")].map((step) => ({
     name: step.querySelector(".step-name").textContent,
     state: step.dataset.state,
@@ -77,6 +79,25 @@ const COUNT_FRAMES = `(window.frameCount = 0, requestAnimationFrame(function cou
 // The certificates that a scenario's driver reports, by scenario id.
 const CERTIFICATES = {
   spdm: ["LDevID certificate", "FMC alias certificate", "Runtime alias certificate", "Leaf certificate"],
+};
+
+// How many measurements the driver compares with an expected value, by
+// scenario id.
+const COMPARED = { spdm: 7 };
+
+// What to tamper with in a scenario, and a part of the error that the page
+// must then show.
+const TAMPERING = {
+  spdm: {
+    "caliptra-fw": "IMAGE_VERIFIER_ERR_RUNTIME_DIGEST_MISMATCH",
+    "soc-manifest": "RUNTIME_AUTH_MANIFEST_VENDOR_LMS_SIGNATURE_INVALID",
+    "mcu-fw": "IMAGE_VERIFIER_ERR_RUNTIME_DIGEST_MISMATCH",
+    reference: "does not run the expected firmware. No match for: MCU firmware",
+  },
+  pldm: {
+    "update-soc-manifest": "verify result",
+    "update-mcu-fw": "verify result",
+  },
 };
 
 // Why the certificate cards of the page are not the ones `id` should show,
@@ -175,6 +196,9 @@ async function runScenario(bidi, context, baseUrl, pageErrors, scenario, args) {
   // rendered, not printed.
   if (st.coloredSpans === 0) await fail("no colored text in the UART pane");
   if (/\x1b|\[\d+(;\d+)*m/.test(st.uart)) await fail("an escape sequence was printed in the UART pane");
+  const matches = st.verdicts.filter((verdict) => verdict === "match").length;
+  const failures = st.verdicts.filter((verdict) => !["match", "no_reference"].includes(verdict)).length;
+  if (failures || matches !== (COMPARED[id] ?? 0)) await fail(`measurements compared: [${st.verdicts.join(", ")}]`);
   const problem = certificateProblem(id, st.certificates);
   if (problem) await fail(problem);
 
@@ -212,6 +236,32 @@ async function runScenario(bidi, context, baseUrl, pageErrors, scenario, args) {
   );
 }
 
+// Runs `scenario` with `tamper` changed, which the page takes from its URL.
+// The page must show an error that contains `reason`.
+async function runTampered(bidi, context, baseUrl, pageErrors, scenario, tamper, reason, args) {
+  const name = `${scenario.id} with ${tamper} changed`;
+  pageErrors.length = 0;
+  const url = `${baseUrl}?scenario=${scenario.id}&tamper=${tamper}&run`;
+  await bidi.send("browsingContext.navigate", { context, url, wait: "complete" });
+  const by = Date.now() + args.timeout * 1000;
+  let st;
+  do {
+    await sleep(500);
+    st = await bidi.eval(context, PAGE_STATE);
+    if (pageErrors.length) throw new Error(`${name}: page errors:\n${pageErrors.join("\n")}`);
+    if (Date.now() > by) throw new Error(`${name}: not finished after ${args.timeout} s`);
+  } while (st.state !== "passed" && st.state !== "failed");
+  if (st.state === "passed") throw new Error(`${name}: the scenario passed`);
+  if (!st.error.includes(reason)) throw new Error(`${name}: unexpected error: ${st.error}`);
+  const mismatches = st.verdicts.filter((verdict) => verdict === "mismatch").length;
+  if (mismatches !== (tamper === "reference" ? 1 : 0)) throw new Error(`${name}: ${mismatches} mismatches shown`);
+  if (args.outDir) {
+    const shot = await bidi.send("browsingContext.captureScreenshot", { context, origin: "document" });
+    writeFileSync(join(args.outDir, `${scenario.id}-${tamper}.png`), Buffer.from(shot.data, "base64"));
+  }
+  console.log(`PASS ${name}: ${st.error}`);
+}
+
 const args = parseArgs(process.argv.slice(2));
 const manifest = JSON.parse(readFileSync(join(WWW, "scenarios.json"), "utf8"));
 let scenarios = manifest.scenarios;
@@ -224,6 +274,9 @@ if (args.scenarios.length) {
 await withBrowser(async (bidi, context, baseUrl, pageErrors) => {
   for (const scenario of scenarios) {
     await runScenario(bidi, context, baseUrl, pageErrors, scenario, args);
+    for (const [tamper, reason] of Object.entries(TAMPERING[scenario.id] ?? {})) {
+      await runTampered(bidi, context, baseUrl, pageErrors, scenario, tamper, reason, args);
+    }
   }
 });
 console.log(`\n${scenarios.length} scenario(s) passed`);

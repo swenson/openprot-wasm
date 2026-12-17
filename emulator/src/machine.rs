@@ -3,6 +3,7 @@
 //! The emulated Caliptra subsystem and the scenario driver that runs against
 //! it.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
@@ -12,6 +13,7 @@ use mcu_hw_model::{Fuses, InitParams, McuHwModel, ModelEmulated};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
+use crate::appraisal::ReferenceValues;
 use crate::host::{exit_status, Event, Host, Shared, UpdateImages};
 use crate::scenarios::{self, ScenarioFuture};
 
@@ -37,6 +39,38 @@ pub struct BootImages<'a> {
     pub update: Option<(&'a [u8], &'a [u8])>,
 }
 
+/// What to change before a run, to see who notices. One bit in the middle of
+/// the image is flipped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tamper {
+    CaliptraFw,
+    SocManifest,
+    McuFw,
+    /// The SoC manifest of the firmware update.
+    UpdateSocManifest,
+    /// The MCU firmware of the firmware update.
+    UpdateMcuFw,
+    /// The copy of the MCU firmware that the verifier computes its reference
+    /// value from. The device boots the unchanged firmware, so to the
+    /// verifier it runs a signed image other than the expected one.
+    Reference,
+}
+
+impl Tamper {
+    /// The choice with this name, as the page has it in its URL.
+    pub fn parse(name: &str) -> Result<Self, String> {
+        Ok(match name {
+            "caliptra-fw" => Self::CaliptraFw,
+            "soc-manifest" => Self::SocManifest,
+            "mcu-fw" => Self::McuFw,
+            "update-soc-manifest" => Self::UpdateSocManifest,
+            "update-mcu-fw" => Self::UpdateMcuFw,
+            "reference" => Self::Reference,
+            _ => return Err(format!("nothing to tamper with is named {name:?}")),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     /// The driver has not finished.
@@ -56,15 +90,45 @@ pub struct Machine {
     events_taken: usize,
 }
 
+/// `image`, with the lowest bit of its middle byte flipped if `flip` is set.
+fn flip_bit_if(flip: bool, image: &[u8]) -> Cow<'_, [u8]> {
+    let mut image = Cow::Borrowed(image);
+    if flip && !image.is_empty() {
+        let middle = image.len() / 2;
+        image.to_mut()[middle] ^= 1;
+    }
+    image
+}
+
 impl Machine {
     /// Creates the machine, releases it from reset and starts `driver`.
     ///
     /// The model is set up as OpenPRoT's host tests set it up
     /// (`product/caliptra_mcu/tooling/test_boot_files.rs`), except that booting does
     /// not block: the driver waits for the boot instead.
-    pub fn new(images: &BootImages, driver: &str) -> Result<Self, String> {
+    ///
+    /// `tamper` changes an image first. The driver's reference values are
+    /// those of the unchanged images, except with [`Tamper::Reference`].
+    /// Fails if `tamper` names an image of a firmware update and the scenario
+    /// has none.
+    pub fn new(images: &BootImages, driver: &str, tamper: Option<Tamper>) -> Result<Self, String> {
         let driver =
             scenarios::find(driver).ok_or_else(|| format!("no driver named {driver:?}"))?;
+
+        if matches!(
+            tamper,
+            Some(Tamper::UpdateSocManifest | Tamper::UpdateMcuFw)
+        ) && images.update.is_none()
+        {
+            return Err("the scenario has no firmware update to tamper with".into());
+        }
+        // `image`, with a bit flipped if `tamper` is `target`.
+        let tampered = |image, target| flip_bit_if(tamper == Some(target), image);
+        let references = ReferenceValues::from_images(
+            images.caliptra_fw,
+            images.soc_manifest,
+            &tampered(images.mcu_fw, Tamper::Reference),
+        );
 
         // Fuses take the vendor PK hash as big-endian words.
         let mut fuse_hash = [0u32; 12];
@@ -85,10 +149,10 @@ impl Machine {
                 ..Default::default()
             },
             caliptra_rom: images.caliptra_rom,
-            caliptra_firmware: images.caliptra_fw,
-            soc_manifest: images.soc_manifest,
+            caliptra_firmware: &tampered(images.caliptra_fw, Tamper::CaliptraFw),
+            soc_manifest: &tampered(images.soc_manifest, Tamper::SocManifest),
             mcu_rom: images.mcu_rom,
-            mcu_firmware: images.mcu_fw,
+            mcu_firmware: &tampered(images.mcu_fw, Tamper::McuFw),
             vendor_pk_hash: Some(images.vendor_pk_hash),
             active_mode: true,
             enable_mcu_uart_log: true,
@@ -114,9 +178,10 @@ impl Machine {
         let shared = Rc::new(Shared {
             model: RefCell::new(model),
             update: images.update.map(|(soc_manifest, mcu_fw)| UpdateImages {
-                soc_manifest: soc_manifest.into(),
-                mcu_fw: mcu_fw.into(),
+                soc_manifest: tampered(soc_manifest, Tamper::UpdateSocManifest).into(),
+                mcu_fw: tampered(mcu_fw, Tamper::UpdateMcuFw).into(),
             }),
+            references,
             log: RefCell::new(Vec::new()),
             events: RefCell::new(Vec::new()),
             slice: Cell::new(0),

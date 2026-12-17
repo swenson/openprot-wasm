@@ -6,10 +6,11 @@
 //! `SCENARIOS` (ids separated by spaces) limits the run to some of them.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use openprot_wasm::host::EventKind;
-use openprot_wasm::machine::{BootImages, Machine, State};
+use openprot_wasm::machine::{BootImages, Machine, State, Tamper};
 use openprot_wasm::parse_vendor_pk_hash;
 
 /// The most cycles a scenario may take.
@@ -25,7 +26,9 @@ fn www() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../www")
 }
 
-fn run_scenario(scenario: &serde_json::Value) {
+/// Runs a scenario until its driver finishes, and a little longer if it
+/// passed. Returns why it failed, with the end of the UART output.
+fn run_scenario(scenario: &serde_json::Value, tamper: Option<Tamper>) -> Result<(), String> {
     let id = scenario["id"].as_str().unwrap();
     let image = |name: &str| {
         let path = www().join(scenario["images"][name]["path"].as_str().unwrap());
@@ -58,7 +61,7 @@ fn run_scenario(scenario: &serde_json::Value) {
     for flash in ["primary_flash", "secondary_flash"] {
         let _ = std::fs::remove_file(flash);
     }
-    let mut machine = Machine::new(&images, scenario["driver"].as_str().unwrap()).unwrap();
+    let mut machine = Machine::new(&images, scenario["driver"].as_str().unwrap(), tamper).unwrap();
     let started = Instant::now();
 
     let mut uart = String::new();
@@ -95,15 +98,22 @@ fn run_scenario(scenario: &serde_json::Value) {
                     certificate.issuer_common_name().unwrap_or("?"),
                     certificate.signature_check.text
                 ),
+                EventKind::Appraisal { findings } => {
+                    for finding in findings {
+                        println!("[{id}] {:>11}   {finding:?}", event.cycle);
+                    }
+                }
             }
         }
         let tail = || &uart[uart.len().saturating_sub(4000)..];
         match machine.state() {
-            State::Failed(e) => panic!(
-                "scenario {id} failed after {} cycles: {e}\nUART tail:\n{}",
-                machine.cycles(),
-                tail()
-            ),
+            State::Failed(e) => {
+                return Err(format!(
+                    "scenario {id} failed after {} cycles: {e}\nUART tail:\n{}",
+                    machine.cycles(),
+                    tail()
+                ))
+            }
             State::Passed if passed_at.is_none() => {
                 let seconds = started.elapsed().as_secs_f64();
                 println!(
@@ -122,7 +132,7 @@ fn run_scenario(scenario: &serde_json::Value) {
                 None,
                 "fatal error after the scenario passed"
             );
-            return;
+            return Ok(());
         }
         assert!(
             machine.cycles() < MAX_CYCLES,
@@ -132,8 +142,12 @@ fn run_scenario(scenario: &serde_json::Value) {
     }
 }
 
-#[test]
-fn built_scenarios_pass() {
+/// Runs `test` with the built scenarios that `SCENARIOS` allows, in a
+/// directory of its own for the flash files. One test runs at a time.
+fn with_scenarios(test: impl FnOnce(&[serde_json::Value])) {
+    static WORK: Mutex<()> = Mutex::new(());
+    let _lock = WORK.lock().unwrap_or_else(|e| e.into_inner());
+
     let path = www().join("scenarios.json");
     let manifest = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("reading {} (run ./build.sh first): {e}", path.display()));
@@ -141,18 +155,71 @@ fn built_scenarios_pass() {
     let only = std::env::var("SCENARIOS").unwrap_or_default();
     let only: Vec<&str> = only.split_whitespace().collect();
 
-    // The flash files go in a directory of their own.
     let work = std::env::temp_dir().join(format!("openprot-wasm-test-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
     std::env::set_current_dir(&work).unwrap();
 
-    let mut ran = 0;
-    for scenario in manifest["scenarios"].as_array().unwrap() {
-        if only.is_empty() || only.contains(&scenario["id"].as_str().unwrap()) {
-            run_scenario(scenario);
-            ran += 1;
-        }
-    }
+    let mut scenarios = manifest["scenarios"].as_array().unwrap().clone();
+    scenarios.retain(|s| only.is_empty() || only.contains(&s["id"].as_str().unwrap()));
+    test(&scenarios);
     let _ = std::fs::remove_dir_all(&work);
-    assert!(ran > 0, "no scenario to run");
+}
+
+#[test]
+fn built_scenarios_pass() {
+    with_scenarios(|scenarios| {
+        assert!(!scenarios.is_empty(), "no scenario to run");
+        for scenario in scenarios {
+            if let Err(e) = run_scenario(scenario, None) {
+                panic!("{e}");
+            }
+        }
+    });
+}
+
+/// A changed image is refused, for the reason that fits the image.
+#[test]
+fn tampering_is_noticed() {
+    const CASES: [(&str, Tamper, &str); 6] = [
+        (
+            "spdm",
+            Tamper::CaliptraFw,
+            "IMAGE_VERIFIER_ERR_RUNTIME_DIGEST_MISMATCH",
+        ),
+        (
+            "spdm",
+            Tamper::SocManifest,
+            "RUNTIME_AUTH_MANIFEST_VENDOR_LMS_SIGNATURE_INVALID",
+        ),
+        (
+            "spdm",
+            Tamper::McuFw,
+            "IMAGE_VERIFIER_ERR_RUNTIME_DIGEST_MISMATCH",
+        ),
+        (
+            "spdm",
+            Tamper::Reference,
+            "expected firmware. No match for: MCU firmware",
+        ),
+        (
+            "pldm",
+            Tamper::UpdateSocManifest,
+            "Caliptra rejected the staged SoC manifest",
+        ),
+        (
+            "pldm",
+            Tamper::UpdateMcuFw,
+            "does not match the SoC manifest",
+        ),
+    ];
+    with_scenarios(|scenarios| {
+        for (id, tamper, reason) in CASES {
+            let Some(scenario) = scenarios.iter().find(|s| s["id"] == id) else {
+                continue;
+            };
+            let error = run_scenario(scenario, Some(tamper)).expect_err("the scenario passed");
+            println!("{tamper:?}: {}", error.lines().next().unwrap());
+            assert!(error.contains(reason), "{tamper:?}: {error}");
+        }
+    });
 }

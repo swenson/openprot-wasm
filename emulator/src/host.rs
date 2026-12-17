@@ -16,10 +16,13 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
 
+use caliptra_api::SocManager;
+use caliptra_error::CaliptraError;
 use caliptra_hw_model::ExitStatus;
 use mcu_hw_model::{McuHwModel, ModelEmulated};
 use serde::Serialize;
 
+use crate::appraisal::{Finding, ReferenceValues};
 use crate::x509::CertificateInfo;
 
 /// The MCU ROM sets this MCI boot milestone when it has finished its boot
@@ -38,6 +41,25 @@ pub(crate) fn exit_status(model: &mut ModelEmulated) -> Option<i32> {
             ExitStatus::Passed => Some(0),
             ExitStatus::Failed => Some(1),
         })
+}
+
+/// The fatal error that the MCU ROM or firmware has reported, as a sentence.
+/// Includes Caliptra's own fatal error, if it has one.
+fn fatal_error(model: &mut ModelEmulated) -> Option<String> {
+    let mut text = format!(
+        "the firmware reported fatal error 0x{:08x}",
+        model.mci_fw_fatal_error()?
+    );
+    let caliptra = model
+        .caliptra_soc_manager()
+        .soc_ifc()
+        .cptra_fw_error_fatal()
+        .read();
+    if let Ok(error) = CaliptraError::try_from(caliptra) {
+        let name = error.error_name().unwrap_or("unknown");
+        text += &format!(". Caliptra's error is 0x{caliptra:08x}, {name}");
+    }
+    Some(text)
 }
 
 /// Something a driver reports to the page.
@@ -87,6 +109,8 @@ pub enum EventKind {
         name: String,
         certificate: Box<CertificateInfo>,
     },
+    /// The comparison of the device's measurements with reference values.
+    Appraisal { findings: Vec<Finding> },
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -110,6 +134,8 @@ pub(crate) struct Shared {
     pub(crate) model: RefCell<ModelEmulated>,
     /// The images of the scenario's firmware update, if it has one.
     pub(crate) update: Option<UpdateImages>,
+    /// The measurements of a device that runs the scenario's images.
+    pub(crate) references: Result<ReferenceValues, String>,
     /// Everything the UARTs have printed since reset.
     pub(crate) log: RefCell<Vec<u8>>,
     pub(crate) events: RefCell<Vec<Event>>,
@@ -166,6 +192,12 @@ impl Host {
             .ok_or_else(|| "the scenario has no update images".to_string())
     }
 
+    /// The measurements to expect from a device that runs the scenario's
+    /// images. Fails if they cannot be computed from the images.
+    pub fn reference_values(&self) -> Result<ReferenceValues, String> {
+        self.shared.references.clone()
+    }
+
     /// Starts a step of the scenario. The page lists the steps and marks the
     /// last one as running, passed or failed.
     pub fn step(&self, name: &str) {
@@ -213,6 +245,12 @@ impl Host {
         });
     }
 
+    /// Reports the appraisal of the device's measurements, for the page to
+    /// show as a table.
+    pub fn appraisal(&self, findings: Vec<Finding>) {
+        self.event(EventKind::Appraisal { findings });
+    }
+
     fn event(&self, kind: EventKind) {
         let cycle = self.cycles();
         self.shared.events.borrow_mut().push(Event { cycle, kind });
@@ -226,10 +264,7 @@ impl Host {
             from: self.shared.slice.get(),
         }
         .await;
-        match self.with_model(|m| m.mci_fw_fatal_error()) {
-            Some(code) => Err(format!("the firmware reported fatal error 0x{code:08x}")),
-            None => Ok(()),
-        }
+        self.with_model(fatal_error).map_or(Ok(()), Err)
     }
 
     /// Waits until `done` returns a value, for at most `timeout` cycles.

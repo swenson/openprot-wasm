@@ -7,12 +7,15 @@
 // of each scenario), pkg/ (the emulator, with the host drivers built in, and
 // caliptra-dpe's certificate tool) and build-info.json.
 //
-// URL parameters: ?scenario=<id> selects a scenario, and &run starts it.
+// URL parameters: ?scenario=<id> selects a scenario, &tamper=<name> what to
+// tamper with (see TAMPERS), and &run starts it.
 
 import init, { Emulator } from "./pkg/openprot_wasm.js";
 
 const $ = (id) => document.getElementById(id);
 const scenarioSelect = $("scenario");
+const tamperSelect = $("tamper");
+const tamperDescriptionEl = $("tamper-description");
 const runButton = $("run");
 const pauseButton = $("pause");
 const statusEl = $("status");
@@ -68,6 +71,72 @@ async function fetchImage(info) {
 
 function selectedScenario() {
   return scenarios.find((s) => s.id === scenarioSelect.value);
+}
+
+// What the reader can change before a run, by the name that the emulator
+// takes. The emulator flips one bit in the middle of the image.
+const TAMPERS = {
+  "mcu-fw": {
+    label: "MCU firmware",
+    description:
+      "One bit of the MCU firmware is flipped before the boot. Its digest is then not the one in the SoC manifest, " +
+      "so Caliptra does not let the MCU run it. Caliptra reports the same error as for a changed runtime of its own.",
+  },
+  "caliptra-fw": {
+    label: "Caliptra firmware",
+    description:
+      "One bit of Caliptra's runtime is flipped before the boot. Its digest is then not the one in the signed " +
+      "manifest of the firmware, so Caliptra's ROM does not run it.",
+  },
+  "soc-manifest": {
+    label: "SoC manifest",
+    description:
+      "One bit of the SoC manifest is flipped before the boot. A signature in it then does not verify, so Caliptra " +
+      "does not accept the manifest.",
+  },
+  reference: {
+    label: "The verifier's expected MCU firmware",
+    description:
+      "The device boots unchanged. One bit is flipped in the copy of the MCU firmware that the host driver computes " +
+      "its expected value from, so to the driver the device runs signed firmware that is not the expected build. " +
+      "Every signature verifies, and the comparison of the measurements fails.",
+    applies: (scenario) => scenario.driver === "spdm",
+  },
+  "update-mcu-fw": {
+    label: "MCU firmware of the update",
+    description:
+      "One bit of the new MCU firmware is flipped before the host sends it. The device finds that it does not match " +
+      "the SoC manifest of the update and reports that the verification failed.",
+    applies: (scenario) => scenario.update,
+  },
+  "update-soc-manifest": {
+    label: "SoC manifest of the update",
+    description:
+      "One bit of the new SoC manifest is flipped before the host sends it. Caliptra does not accept it, and the " +
+      "device reports that the verification failed.",
+    applies: (scenario) => scenario.update,
+  },
+};
+
+// Offers what can be tampered with in the selected scenario, and selects
+// `name` if it is there.
+function showTampers(name) {
+  const scenario = selectedScenario();
+  tamperSelect.replaceChildren(new Option("Nothing", ""));
+  for (const [value, { label, applies }] of Object.entries(TAMPERS)) {
+    if (!applies || applies(scenario)) tamperSelect.append(new Option(label, value, false, value === name));
+  }
+  showTamper();
+}
+
+function showTamper() {
+  const name = tamperSelect.value;
+  tamperDescriptionEl.hidden = !name;
+  tamperDescriptionEl.textContent = TAMPERS[name]?.description ?? "";
+  const url = new URL(location.href);
+  if (name) url.searchParams.set("tamper", name);
+  else url.searchParams.delete("tamper");
+  history.replaceState(null, "", url);
 }
 
 function setStatus(state, label) {
@@ -349,6 +418,37 @@ function addCertificate(event) {
   );
 }
 
+// What each verdict of the appraisal says in the table.
+const VERDICTS = {
+  match: "As expected",
+  mismatch: "Not the expected value",
+  missing: "Missing",
+  no_reference: "No expected value",
+};
+
+// A table that compares the device's measurements with the expected ones.
+function addAppraisal(event) {
+  const table = el("table", "images appraisal");
+  const body = table.createTBody();
+  for (const { component, evidence, verdict, measured, expected } of event.findings) {
+    const row = body.insertRow();
+    row.dataset.verdict = verdict;
+    const cell = row.insertCell();
+    cell.append(el("div", "component", component), el("div", "meta", evidence));
+    if (verdict === "mismatch") {
+      const digests = [
+        ["Measured", code(measured)],
+        ["Expected", code(expected)],
+      ];
+      cell.append(fieldList(digests));
+    } else {
+      cell.append(code(measured ?? expected));
+    }
+    row.insertCell().append(el("span", "verdict", VERDICTS[verdict]));
+  }
+  addToStep(el("div", "table-wrap", table));
+}
+
 // ------------------------------------------------- certificate chain analysis
 
 // caliptra-dpe's certificate tool describes the chain that a driver reports:
@@ -509,6 +609,7 @@ function showEvents(events) {
     else if (event.kind === "message") addMessage(event);
     else if (event.kind === "value") addValue(event);
     else if (event.kind === "certificate") addCertificate(event);
+    else if (event.kind === "appraisal") addAppraisal(event);
   }
 }
 
@@ -688,6 +789,7 @@ async function start() {
   statsEl.textContent = "";
   showError("");
   setStatus("running", "Loading");
+  const tamper = tamperSelect.value;
   runButton.textContent = "Restart";
   pauseButton.disabled = true;
   pauseButton.textContent = "Pause";
@@ -698,12 +800,19 @@ async function start() {
     // A scenario with a firmware update also has the SoC manifest and the
     // MCU firmware that its driver sends to the device.
     const update = scenario.update ? [scenario.update.soc_manifest, scenario.update.mcu_fw] : [];
-    const [images, updateImages] = await Promise.all([
+    const [images, [updateManifest, updateFw]] = await Promise.all([
       Promise.all(names.map((name) => fetchImage(scenario.images[name]))),
       Promise.all(update.map(fetchImage)),
     ]);
     if (id !== runId) return;
-    emulator = new Emulator(...images, scenario.vendor_pk_hash, scenario.driver, ...updateImages);
+    emulator = new Emulator(
+      ...images,
+      scenario.vendor_pk_hash,
+      scenario.driver,
+      updateManifest,
+      updateFw,
+      tamper || undefined,
+    );
   } catch (e) {
     if (id === runId) fail(`Could not start the scenario: ${e}`);
     return;
@@ -751,11 +860,17 @@ async function setup() {
     scenarioSelect.value = params.get("scenario");
   }
   showScenario();
+  showTampers(params.get("tamper"));
   showEmulatorSources();
   showAnalysisSource();
 
   scenarioSelect.addEventListener("change", () => {
     showScenario();
+    showTampers(tamperSelect.value);
+    runButton.textContent = "Run";
+  });
+  tamperSelect.addEventListener("change", () => {
+    showTamper();
     runButton.textContent = "Run";
   });
   runButton.addEventListener("click", start);

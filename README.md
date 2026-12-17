@@ -59,6 +59,23 @@ The three drivers:
   a different order in the emulator and on the FPGA; the driver uses the
   emulator's.
 
+  The driver then checks that the device runs the expected firmware, which
+  OpenPRoT's host test does not do. It computes the measurements to expect
+  from the images that the page loaded, and compares them with what the
+  certificates and the quote say:
+
+  | Measurement | Where | Expected value |
+  | --- | --- | --- |
+  | Caliptra FMC | FMC alias certificate | SHA-384 of the FMC in the firmware bundle |
+  | Caliptra runtime | runtime alias certificate | SHA-384 of the runtime in the firmware bundle |
+  | Caliptra runtime | leaf certificate (`RTMR`) and PCR 2 of the quote | a PCR extended once with the hash of the runtime |
+  | SoC manifest | leaf certificate (`SOMV`, `SOMO`) | SHA-384 of the parts of its preamble that the vendor and the owner sign |
+  | MCU firmware | leaf certificate (`MCFW`) | SHA-384 of the image |
+
+  The other measurements cover fuses and settings (`CCIV` and the owner and
+  vendor info in the FMC alias certificate). The page lists them without an
+  expected value.
+
   The driver then starts a session. It sends `KEY_EXCHANGE` with an ECDH
   P-384 public key and checks that the key of the leaf certificate signed
   `KEY_EXCHANGE_RSP`. It derives the handshake secrets from the ECDH shared
@@ -133,6 +150,27 @@ version of those sources (see [Sources and versions](#sources-and-versions)).
 `?scenario=<id>` selects a scenario and `&run` starts it, e.g.
 `http://localhost:8080/?scenario=spdm&run`.
 
+### Tampering
+
+"Tamper with" flips one bit in the middle of an image before the run. The run
+then fails, and the page shows who noticed. `&tamper=<name>` selects it in the
+URL.
+
+| Name | What changes | What happens |
+| --- | --- | --- |
+| `mcu-fw` | MCU firmware | Caliptra does not authorize it, and the MCU ROM stops |
+| `caliptra-fw` | Caliptra firmware bundle | Caliptra's ROM rejects the runtime, and the MCU ROM stops |
+| `soc-manifest` | SoC manifest | Caliptra rejects a signature in it, and the MCU ROM stops |
+| `reference` | the MCU firmware that the `spdm` driver expects | the device boots, every signature verifies, and the measurement does not match |
+| `update-mcu-fw` | MCU firmware that `pldm` sends | the device finds that it does not match the manifest |
+| `update-soc-manifest` | SoC manifest that `pldm` sends | Caliptra rejects it |
+
+When the MCU ROM stops with a fatal error, the page also shows Caliptra's own
+error and its name in caliptra-sw. Caliptra has no error of its own for MCU
+firmware that it does not authorize: it reports
+`IMAGE_VERIFIER_ERR_RUNTIME_DIGEST_MISMATCH`, as for a changed Caliptra
+runtime.
+
 ## How it works
 
 `build.sh` builds each scenario's image with Bazel in an OpenPRoT checkout, as
@@ -201,11 +239,12 @@ deploying. The repository's Pages source is set to GitHub Actions, and its
 After `./build.sh`:
 
 ```sh
-# Host: run every built scenario on the same emulator and drivers, natively.
+# Host: run every built scenario on the same emulator and drivers, natively,
+# and tamper with the images of spdm and pldm.
 (cd emulator && cargo test)
 
 # Browser: serve www/, open the page in headless Firefox and run every
-# scenario through the page. Needs Node 22+ and Firefox; no npm packages.
+# scenario, and the tampering, through the page. Needs Node 22+ and Firefox; no npm packages.
 # --scenario spdm runs one; --out DIR saves each run's UART output, page state
 # and a screenshot.
 node tests/browser/scenario-test.mjs
@@ -288,7 +327,8 @@ For a test with a host side, port the host test to a driver.
   builds only the `.boot_env` file.
 - `emulator/`: the Rust crate. `machine.rs` is the emulator and the driver
   runner, `host.rs` the driver's view of it, `i3c.rs` and `mctp.rs` the host's
-  transports, `x509.rs` the certificate parser, `scenarios/` the drivers,
+  transports, `x509.rs` the certificate parser, `appraisal.rs` the comparison
+  of measurements with the images, `scenarios/` the drivers,
   and `lib.rs` the JavaScript API.
   `cfi-shim/` stands in for caliptra-cfi-lib, whose inline assembly does not
   build for wasm32.
@@ -373,6 +413,10 @@ here can differ from theirs.
   that the update agent never answers. It has no driver.
 - OpenPRoT's other host-driven VeeR tests have no driver yet: `mctp_i3c`,
   `i3c_service`, `rx_timing`, `mcu_mbox`, `runtime` and `ocp_recovery`.
+- The `spdm` driver does not identify the device. The chain has no
+  certificate of the IDevID, so the driver takes the LDevID certificate as it
+  is. The comparison of the measurements shows what the device runs, for a
+  reader who trusts that certificate.
 - The certificate chain analysis is the output of caliptra-dpe's tool as it
   is, written for that tool's own page. Its graph needs a recent Mermaid:
   Mermaid 10.9.1 and 11.4.1 report a syntax error for it, and 12.3.0 draws it.

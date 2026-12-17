@@ -24,12 +24,15 @@
       <h2 id="scenario-heading">Scenario</h2>
       <div class="controls">
         <select id="scenario" aria-label="Scenario"></select>
+        <label for="tamper">Tamper with</label>
+        <select id="tamper"></select>
         <button id="run" class="primary" disabled>Run</button>
         <button id="pause" disabled>Pause</button>
         <span id="status" class="badge" role="status" data-state="idle">Loading</span>
         <span id="stats" class="stats"></span>
       </div>
       <p id="description" class="description"></p>
+      <p id="tamper-description" class="description" hidden></p>
       <p id="image" class="meta"></p>
       <p id="error" class="error" hidden></p>
     </section>
