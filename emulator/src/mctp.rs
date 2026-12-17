@@ -27,7 +27,8 @@ const MAX_REPLY_PACKET: usize = 254;
 /// host tests wait at least as long.
 const WRITE_GAP_CYCLES: u64 = 150_000;
 
-/// Cycles to wait for each packet of a response.
+/// Cycles to wait for each packet of a response, unless a driver asks for
+/// another timeout.
 const REPLY_TIMEOUT_CYCLES: u64 = 50_000_000;
 
 const FLAG_SOM: u8 = 0x80;
@@ -49,6 +50,13 @@ pub struct MctpHost {
     packet_body: usize,
     /// Cycles the host leaves the device after each packet it writes.
     write_gap: u64,
+    /// Cycles the host waits for each packet of a response.
+    reply_timeout: u64,
+    /// Whether the host takes a new EID of the device from its packets.
+    follow_device_eid: bool,
+    /// The tags of the requests that the device has not answered, as a bit
+    /// mask.
+    unanswered: u8,
 }
 
 /// A request that the device sent.
@@ -70,6 +78,9 @@ impl MctpHost {
             tag: 0,
             packet_body: BASELINE_PACKET_BODY,
             write_gap: WRITE_GAP_CYCLES,
+            reply_timeout: REPLY_TIMEOUT_CYCLES,
+            follow_device_eid: false,
+            unanswered: 0,
         })
     }
 
@@ -85,24 +96,57 @@ impl MctpHost {
         self.write_gap = cycles;
     }
 
+    /// Sets the cycles the host waits for each packet of a response. The
+    /// default is 50,000,000.
+    pub fn set_reply_timeout(&mut self, cycles: u64) {
+        self.reply_timeout = cycles;
+    }
+
+    /// Makes the host take the device's EID from the packets that it reads.
+    /// A device that is given another EID answers from it. By default a
+    /// packet from another EID is an error.
+    pub fn follow_device_eid(&mut self) {
+        self.follow_device_eid = true;
+    }
+
+    /// The EID that the host sends to.
+    pub fn device_eid(&self) -> u8 {
+        self.device_eid
+    }
+
     /// Sends `payload` to the device as a request of message type `msg_type`
-    /// and returns the payload of the response.
+    /// and returns the payload of the response. Drops the responses to
+    /// earlier requests that had timed out.
     pub async fn request(&mut self, msg_type: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
         let tag = self.tag;
         self.tag = (self.tag + 1) & TAG_MASK;
         let mut body = vec![msg_type];
         body.extend_from_slice(payload);
+        // The tags wrap, so a request that timed out may have had this one.
+        self.unanswered &= !(1 << tag);
         self.write_message(&body, tag, true).await?;
 
-        let (reply_tag, tag_owner, reply) = self.read_message().await?;
-        if tag_owner {
-            return Err("expected a response, but the device sent a request".into());
-        }
-        if reply_tag != tag {
-            return Err(format!(
-                "the response has tag {reply_tag}, the request had {tag}"
-            ));
-        }
+        let reply = loop {
+            let (reply_tag, tag_owner, reply) = match self.read_message().await {
+                Ok(message) => message,
+                Err(e) => {
+                    self.unanswered |= 1 << tag;
+                    return Err(e);
+                }
+            };
+            if tag_owner {
+                return Err("expected a response, but the device sent a request".into());
+            }
+            if reply_tag == tag {
+                break reply;
+            }
+            if self.unanswered & (1 << reply_tag) == 0 {
+                return Err(format!(
+                    "the response has tag {reply_tag}, the request had {tag}"
+                ));
+            }
+            self.unanswered &= !(1 << reply_tag);
+        };
         match reply.split_first() {
             Some((&reply_type, payload)) if reply_type & 0x7f == msg_type => Ok(payload.to_vec()),
             Some((&reply_type, _)) => Err(format!(
@@ -159,7 +203,7 @@ impl MctpHost {
     async fn read_message(&mut self) -> Result<(u8, bool, Vec<u8>), String> {
         let mut body = Vec::new();
         loop {
-            let packet = self.i3c.private_read(REPLY_TIMEOUT_CYCLES).await?;
+            let packet = self.i3c.private_read(self.reply_timeout).await?;
             if packet.len() <= HEADER_LEN || packet.len() > MAX_REPLY_PACKET {
                 return Err(format!("MCTP packet of {} bytes", packet.len()));
             }
@@ -167,6 +211,9 @@ impl MctpHost {
             let flags = header[3];
             if header[0] & 0x0f != 0x01 {
                 return Err(format!("MCTP header version {}", header[0] & 0x0f));
+            }
+            if self.follow_device_eid && header[1] == self.own_eid {
+                self.device_eid = header[2];
             }
             if header[1] != self.own_eid || header[2] != self.device_eid {
                 return Err(format!(

@@ -67,6 +67,7 @@ use sha2::{Digest, Sha384, Sha512};
 
 use super::{Driver, ScenarioFuture, BOOT_TIMEOUT_CYCLES};
 use crate::appraisal::appraise;
+use crate::decode::{self, spdm_code_name};
 use crate::host::{Direction, Host};
 use crate::mctp::MctpHost;
 use crate::x509::{self, SignatureCheck};
@@ -74,33 +75,31 @@ use crate::x509::{self, SignatureCheck};
 pub const DRIVER: Driver = Driver {
     name: "spdm",
     description: "SPDM requester over MCTP over I3C: negotiates a connection with the responder, reads its certificate chain, challenges it, reads its signed measurements and completes a session with it.",
+    console: true,
     start,
 };
 
 /// The device's EID and the host's (`OWN_EID` and `HOST_EID` in OpenPRoT's
 /// `product/caliptra_mcu/tests/mctp_i3c/ids.rs`).
-const DEVICE_EID: u8 = 8;
-const HOST_EID: u8 = 9;
-
-/// The MCTP message type of SPDM (DSP0239).
-const SPDM_MSG_TYPE: u8 = 5;
+pub(crate) const DEVICE_EID: u8 = 8;
+pub(crate) const HOST_EID: u8 = 9;
 
 /// The MCTP message type of a secured message (DSP0239).
 const SECURED_MSG_TYPE: u8 = 6;
 
 /// Logged by the firmware's `spdm_responder.rs` once its listener is armed.
-const READY: &str = "spdm responder: waiting for request";
+pub(super) const READY: &str = "spdm responder: waiting for request";
 
 /// SPDM version 1.0, which `GET_VERSION` and `VERSION` always use.
-const SPDM_10: u8 = 0x10;
+pub(super) const SPDM_10: u8 = 0x10;
 /// SPDM version 1.2, which the driver uses for every other message.
-const SPDM_12: u8 = 0x12;
+pub(super) const SPDM_12: u8 = 0x12;
 
 // Request and response codes (DSP0274).
 const GET_DIGESTS: u8 = 0x81;
 const GET_CERTIFICATE: u8 = 0x82;
 const CHALLENGE: u8 = 0x83;
-const GET_VERSION: u8 = 0x84;
+pub(super) const GET_VERSION: u8 = 0x84;
 const CHUNK_GET: u8 = 0x86;
 const GET_MEASUREMENTS: u8 = 0xe0;
 const GET_CAPABILITIES: u8 = 0xe1;
@@ -119,7 +118,7 @@ const ALGORITHMS: u8 = 0x63;
 const KEY_EXCHANGE_RSP: u8 = 0x64;
 const FINISH_RSP: u8 = 0x65;
 const END_SESSION_ACK: u8 = 0x6c;
-const ERROR: u8 = 0x7f;
+pub(crate) const ERROR: u8 = 0x7f;
 
 /// The SPDM error code `InvalidRequest`.
 const INVALID_REQUEST: u8 = 0x01;
@@ -128,7 +127,7 @@ const INVALID_REQUEST: u8 = 0x01;
 const UNEXPECTED_REQUEST: u8 = 0x04;
 
 /// The SPDM error code `LargeResponse`.
-const LARGE_RESPONSE: u8 = 0x0f;
+pub(crate) const LARGE_RESPONSE: u8 = 0x0f;
 
 /// The `CERT_CAP` responder capability flag.
 const CERT_CAP: u32 = 1 << 1;
@@ -280,35 +279,6 @@ const TAG_LEN: usize = 16;
 
 fn start(host: Host) -> ScenarioFuture {
     Box::pin(run(host))
-}
-
-fn code_name(code: u8) -> String {
-    match code {
-        GET_DIGESTS => "GET_DIGESTS".into(),
-        GET_CERTIFICATE => "GET_CERTIFICATE".into(),
-        CHALLENGE => "CHALLENGE".into(),
-        GET_VERSION => "GET_VERSION".into(),
-        CHUNK_GET => "CHUNK_GET".into(),
-        GET_MEASUREMENTS => "GET_MEASUREMENTS".into(),
-        GET_CAPABILITIES => "GET_CAPABILITIES".into(),
-        NEGOTIATE_ALGORITHMS => "NEGOTIATE_ALGORITHMS".into(),
-        KEY_EXCHANGE => "KEY_EXCHANGE".into(),
-        FINISH => "FINISH".into(),
-        END_SESSION => "END_SESSION".into(),
-        DIGESTS => "DIGESTS".into(),
-        CERTIFICATE => "CERTIFICATE".into(),
-        CHALLENGE_AUTH => "CHALLENGE_AUTH".into(),
-        VERSION => "VERSION".into(),
-        CHUNK_RESPONSE => "CHUNK_RESPONSE".into(),
-        MEASUREMENTS => "MEASUREMENTS".into(),
-        CAPABILITIES => "CAPABILITIES".into(),
-        ALGORITHMS => "ALGORITHMS".into(),
-        KEY_EXCHANGE_RSP => "KEY_EXCHANGE_RSP".into(),
-        FINISH_RSP => "FINISH_RSP".into(),
-        END_SESSION_ACK => "END_SESSION_ACK".into(),
-        ERROR => "ERROR".into(),
-        other => format!("code 0x{other:02x}"),
-    }
 }
 
 /// Fails with `what` and the two values unless they are equal.
@@ -523,20 +493,40 @@ fn expect_response(response: &[u8], want: [u8; 2], min_len: usize) -> Result<(),
     if response.len() < min_len.max(2) {
         return Err(format!(
             "{} response of {} bytes, expected at least {min_len}",
-            code_name(want[1]),
+            spdm_code_name(want[1]),
             response.len()
         ));
     }
     if response[..2] != want {
         return Err(format!(
             "expected {} with version 0x{:02x}, got {} with version 0x{:02x}",
-            code_name(want[1]),
+            spdm_code_name(want[1]),
             want[0],
-            code_name(response[1]),
+            spdm_code_name(response[1]),
             response[0]
         ));
     }
     Ok(())
+}
+
+/// The versions in the `VERSION` response `response`, each as one byte: major
+/// in the high four bits, minor in the low four.
+pub(super) fn versions(response: &[u8]) -> Result<Vec<u8>, String> {
+    expect_response(response, [SPDM_10, VERSION], 6)?;
+    // [version][code][param1][param2][reserved][count][entries...]
+    let count = usize::from(response[5]);
+    expect_eq("VERSION length", response.len(), 6 + 2 * count)?;
+    // Each entry is 16 bits, little-endian. The high byte has the versions.
+    Ok(response[6..].chunks(2).map(|entry| entry[1]).collect())
+}
+
+/// A sentence that lists `versions`.
+pub(super) fn versions_note(versions: &[u8]) -> String {
+    let list: Vec<String> = versions
+        .iter()
+        .map(|v| format!("{}.{}", v >> 4, v & 0x0f))
+        .collect();
+    format!("The responder supports SPDM {}.", list.join(", "))
 }
 
 struct Requester {
@@ -567,11 +557,11 @@ impl Requester {
     /// error.
     async fn send(&mut self, request: &[u8]) -> Result<Vec<u8>, String> {
         self.host
-            .message(Direction::Tx, "SPDM", &code_name(request[1]), request);
-        let response = self.mctp.request(SPDM_MSG_TYPE, request).await?;
+            .message(Direction::Tx, "SPDM", &spdm_code_name(request[1]), request);
+        let response = self.mctp.request(decode::SPDM, request).await?;
         let name = response
             .get(1)
-            .map_or("empty".into(), |&code| code_name(code));
+            .map_or("empty".into(), |&code| spdm_code_name(code));
         self.host.message(Direction::Rx, "SPDM", &name, &response);
         if response.len() < 2 {
             return Err(format!("SPDM response of {} bytes", response.len()));
@@ -597,7 +587,7 @@ impl Requester {
         min_len: usize,
     ) -> Result<Vec<u8>, String> {
         let phase = keys.phase;
-        let name = code_name(request[1]);
+        let name = spdm_code_name(request[1]);
         self.host.message(
             Direction::Tx,
             "SPDM",
@@ -630,7 +620,7 @@ impl Requester {
         let response = keys.open(&reply)?;
         let name = response
             .get(1)
-            .map_or("empty".into(), |&code| code_name(code));
+            .map_or("empty".into(), |&code| spdm_code_name(code));
         self.host.message(
             Direction::Rx,
             "SPDM",
@@ -663,7 +653,7 @@ impl Requester {
         expect_eq("ERROR length for a large response", response.len(), 5)?;
         expect_eq("error data for a large response", response[3], 0)?;
         let handle = response[4];
-        let name = code_name(want[1]);
+        let name = spdm_code_name(want[1]);
 
         let mut large = Vec::new();
         let mut sizes = Vec::new();
@@ -764,26 +754,15 @@ impl Requester {
         Ok((request, response, chunks))
     }
 
-    /// Sends `GET_VERSION` and returns the versions that the responder
-    /// supports, each as one byte (major in the high four bits, minor in the
-    /// low four).
+    /// Sends `GET_VERSION` and returns the [`versions`] that the responder
+    /// supports.
     async fn get_version(&mut self) -> Result<Vec<u8>, String> {
         self.transcript.clear();
         let response = self
             .exchange(&[SPDM_10, GET_VERSION, 0, 0], [SPDM_10, VERSION], 6)
             .await?;
-        // [version][code][param1][param2][reserved][count][entries...]
-        let count = usize::from(response[5]);
-        expect_eq("VERSION length", response.len(), 6 + 2 * count)?;
-        // Each entry is 16 bits, little-endian. The high byte has the major
-        // version in its high four bits and the minor in its low four.
-        let versions: Vec<u8> = response[6..].chunks(2).map(|entry| entry[1]).collect();
-        let list: Vec<String> = versions
-            .iter()
-            .map(|v| format!("{}.{}", v >> 4, v & 0x0f))
-            .collect();
-        self.host
-            .note(format!("The responder supports SPDM {}.", list.join(", ")));
+        let versions = versions(&response)?;
+        self.host.note(versions_note(&versions));
         Ok(versions)
     }
 

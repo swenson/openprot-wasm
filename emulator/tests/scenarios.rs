@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use openprot_wasm::host::EventKind;
-use openprot_wasm::machine::{BootImages, Machine, State, Tamper};
+use openprot_wasm::decode;
+use openprot_wasm::host::{Direction, EventKind};
+use openprot_wasm::machine::{BootImages, Console, Machine, State, Tamper};
 use openprot_wasm::parse_vendor_pk_hash;
 
 /// The most cycles a scenario may take.
@@ -26,10 +27,8 @@ fn www() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../www")
 }
 
-/// Runs a scenario until its driver finishes, and a little longer if it
-/// passed. Returns why it failed, with the end of the UART output.
-fn run_scenario(scenario: &serde_json::Value, tamper: Option<Tamper>) -> Result<(), String> {
-    let id = scenario["id"].as_str().unwrap();
+/// The machine that runs a scenario, before its first cycle.
+fn machine(scenario: &serde_json::Value, tamper: Option<Tamper>) -> Machine {
     let image = |name: &str| {
         let path = www().join(scenario["images"][name]["path"].as_str().unwrap());
         std::fs::read(&path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
@@ -61,7 +60,27 @@ fn run_scenario(scenario: &serde_json::Value, tamper: Option<Tamper>) -> Result<
     for flash in ["primary_flash", "secondary_flash"] {
         let _ = std::fs::remove_file(flash);
     }
-    let mut machine = Machine::new(&images, scenario["driver"].as_str().unwrap(), tamper).unwrap();
+    Machine::new(&images, scenario["driver"].as_str().unwrap(), tamper).unwrap()
+}
+
+/// Checks that the decoder knows every byte of an SPDM message, given in hex.
+fn check_decoding(message: &str) {
+    let bytes: Vec<u8> = (0..message.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&message[i..i + 2], 16).unwrap())
+        .collect();
+    let decoded = decode::decode(decode::SPDM, &bytes);
+    for field in &decoded.fields {
+        let known = field.name != "More bytes" && !field.meaning.contains("message ends here");
+        assert!(known, "{}: {field:?}", decoded.name);
+    }
+}
+
+/// Runs a scenario until its driver finishes, and a little longer if it
+/// passed. Returns why it failed, with the end of the UART output.
+fn run_scenario(scenario: &serde_json::Value, tamper: Option<Tamper>) -> Result<(), String> {
+    let id = scenario["id"].as_str().unwrap();
+    let mut machine = machine(scenario, tamper);
     let started = Instant::now();
 
     let mut uart = String::new();
@@ -78,10 +97,15 @@ fn run_scenario(scenario: &serde_json::Value, tamper: Option<Tamper>) -> Result<
                     protocol,
                     name,
                     bytes,
-                } => println!(
-                    "[{id}] {:>11}   {direction:?} {protocol} {name}: {bytes}",
-                    event.cycle
-                ),
+                } => {
+                    println!(
+                        "[{id}] {:>11}   {direction:?} {protocol} {name}: {bytes}",
+                        event.cycle
+                    );
+                    if protocol == "SPDM" {
+                        check_decoding(&bytes);
+                    }
+                }
                 EventKind::Value { name, bytes } => {
                     println!("[{id}] {:>11}   {name}: {bytes}", event.cycle)
                 }
@@ -221,5 +245,78 @@ fn tampering_is_noticed() {
             println!("{tamper:?}: {}", error.lines().next().unwrap());
             assert!(error.contains(reason), "{tamper:?}: {error}");
         }
+    });
+}
+
+/// Sends a request to the device of `machine` and returns the response in
+/// hex, or an empty string if there is none, and the notes on it.
+fn send(machine: &mut Machine, msg_type: u8, payload: &[u8]) -> (String, String) {
+    machine.send_request(msg_type, payload.to_vec()).unwrap();
+    assert_eq!(machine.console(), Console::Busy);
+    assert!(machine.send_request(msg_type, Vec::new()).is_err());
+    while machine.console() == Console::Busy {
+        machine.run(BATCH_CYCLES);
+    }
+    let (mut response, mut notes) = (String::new(), String::new());
+    for event in machine.take_events() {
+        match event.kind {
+            EventKind::Note { text } => notes += &text,
+            EventKind::Message {
+                direction: Direction::Rx,
+                bytes,
+                ..
+            } => response = bytes,
+            _ => {}
+        }
+    }
+    (response, notes)
+}
+
+/// The page can send requests to the runtime image once the scenario has
+/// passed, and requests that the image refuses or ignores do not stop it.
+#[test]
+fn runtime_image_takes_requests() {
+    const CONTROL: u8 = 0;
+    const PLDM: u8 = 1;
+    const SPDM: u8 = 5;
+    const GET_VERSION: [u8; 4] = [0x10, 0x84, 0, 0];
+    const VERSION: &str = "10040000";
+    with_scenarios(|scenarios| {
+        let Some(scenario) = scenarios.iter().find(|s| s["id"] == "runtime") else {
+            return;
+        };
+        let mut machine = machine(scenario, None);
+        assert!(machine.send_request(SPDM, GET_VERSION.to_vec()).is_err());
+        while *machine.state() == State::Running {
+            machine.run(BATCH_CYCLES);
+        }
+        assert_eq!(*machine.state(), State::Passed);
+        machine.take_events();
+        assert!(machine.send_request(0x80, Vec::new()).is_err());
+        assert!(machine.send_request(SPDM, vec![0; 4097]).is_err());
+
+        // GET_DIGESTS comes after NEGOTIATE_ALGORITHMS.
+        let (response, notes) = send(&mut machine, SPDM, &[0x12, 0x81, 0, 0]);
+        assert_eq!(response, "127f0400");
+        assert!(notes.contains("UnexpectedRequest"), "{notes}");
+
+        // No service has this type, and the host goes on after the timeout.
+        let (response, notes) = send(&mut machine, PLDM, &[1, 2, 3]);
+        assert_eq!(response, "");
+        assert!(notes.contains("No response"), "{notes}");
+
+        for junk in [&[][..], &[0xff; 3], &[0xee; 4096]] {
+            send(&mut machine, SPDM, junk);
+            let (response, _) = send(&mut machine, SPDM, &GET_VERSION);
+            assert!(response.starts_with(VERSION), "{response}");
+        }
+
+        // Set Endpoint ID to 10, then Get Endpoint ID.
+        let (_, notes) = send(&mut machine, CONTROL, &[0x80, 0x01, 0x00, 10]);
+        assert!(notes.contains("endpoint ID 10"), "{notes}");
+        let (response, _) = send(&mut machine, CONTROL, &[0x80, 0x02]);
+        assert_eq!(response, "0002000a0300");
+
+        assert_eq!(machine.fatal_error(), None);
     });
 }

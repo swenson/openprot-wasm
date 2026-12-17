@@ -5,14 +5,15 @@ Subsystem 2.1) in a browser. The firmware runs on the Caliptra subsystem
 emulator, compiled to WebAssembly as in
 [caliptra-wasm](https://github.com/swenson/caliptra-wasm).
 
-OpenPRoT does not have a reference firmware image yet, so the page runs its
-test scenarios. A
-scenario is one of OpenPRoT's VeeR test images plus a host driver: the part
-of the test that OpenPRoT runs on the host, here compiled into the page.
+The page runs OpenPRoT's runtime image for the Caliptra MCU and some of its
+VeeR test images. A scenario is one of these images plus a host driver: the
+part of the image's test that OpenPRoT runs on the host, here compiled into
+the page.
 
 | Id | Scenario | Image | Host driver |
 | --- | --- | --- | --- |
 | `spdm` | SPDM responder | `//product/caliptra_mcu/tests/spdm:spdm_image` | `spdm` |
+| `runtime` | Runtime image | `//product/caliptra_mcu/runtime:runtime` | `runtime` |
 | `pldm` | PLDM firmware update | `//product/caliptra_mcu/tests/pldm:pldm_image` | `pldm` |
 | `flash` | Flash driver | `//product/caliptra_mcu/tests/flash:flash` | `on-device` |
 | `flash-service` | Flash service | `//product/caliptra_mcu/tests/flash_service:flash_service` | `on-device` |
@@ -23,7 +24,7 @@ of the test that OpenPRoT runs on the host, here compiled into the page.
 | `mci` | MCI driver | `//product/caliptra_mcu/tests/mci:mci` | `on-device` |
 | `handoff` | ROM handoff table | `//product/caliptra_mcu/tests/handoff:handoff` | `on-device` |
 
-The three drivers:
+The four drivers:
 
 - `spdm` is an SPDM requester. It follows OpenPRoT's
   `product/caliptra_mcu/tests/spdm/host_test.rs`: it sends `GET_VERSION`,
@@ -94,6 +95,15 @@ The three drivers:
   Last, it negotiates a new connection with a `DataTransferSize` of 1000
   bytes, for which the signature of `MEASUREMENTS` starts in one chunk and
   ends in the next, and checks the signature again.
+- `runtime` boots the runtime image, whose services are MCTP over I3C, an
+  MCTP control responder, the SPDM responder of the `spdm` scenario, a system
+  info server and a supervisor. It follows
+  `product/caliptra_mcu/runtime/host_test.rs` and makes the checks of that
+  test that need no change to the device. It waits for the image to read the
+  ROM's handoff table, start the kernel and start the two responders. It then
+  sends Get Endpoint ID and `GET_VERSION` and checks the responses. The tests
+  of the watchdog, of a fatal hardware error and of an MCU reset are not
+  ported.
 - `pldm` is a PLDM update agent. It follows OpenPRoT's
   `product/caliptra_mcu/tests/pldm/host_test.rs`. The update is the SoC manifest and
   the MCU firmware of a second image, `//product/caliptra_mcu/tests/pldm/updated`.
@@ -149,6 +159,34 @@ A table on the page lists each image, the sources it was built from, and the
 version of those sources (see [Sources and versions](#sources-and-versions)).
 `?scenario=<id>` selects a scenario and `&run` starts it, e.g.
 `http://localhost:8080/?scenario=spdm&run`.
+
+### Sending requests
+
+After the `runtime` or the `spdm` scenario has passed, the device keeps its
+state and the page offers a form that sends it requests. The form has MCTP
+control and SPDM requests to choose from, and takes any MCTP message type and
+bytes. The response appears under the request, with its fields decoded, and
+the exchange is also a new step of the driver. The emulator runs until the
+device has answered, or for 10 million cycles if it does not answer.
+
+The SPDM responder keeps the state of the connection, so a request out of
+order is refused: `GET_DIGESTS` needs `GET_VERSION`, `GET_CAPABILITIES` and
+`NEGOTIATE_ALGORITHMS` first. Set Endpoint ID moves the device to another
+endpoint ID, and the host then sends to that one. The page does not check
+signatures in the responses and does not encrypt requests.
+
+### Decoding messages
+
+The page decodes MCTP control and SPDM messages into their fields: the request
+in the form as it is written, the response, and every such message in the
+driver's steps ("Decoded"). The decoder (`emulator/src/decode.rs`) shows a
+message that breaks the specification as far as it can read it. It says where
+a message ends early and lists bytes that it does not know as "More bytes".
+
+It decodes the messages that OpenPRoT's responders support, in the layouts of
+SPDM 1.2 to 1.4. For the sizes of hashes, keys and signatures it takes the
+responder's algorithms, SHA-384 and P-384. Other message types, such as PLDM,
+show as bytes.
 
 ### Tampering
 
@@ -240,11 +278,13 @@ After `./build.sh`:
 
 ```sh
 # Host: run every built scenario on the same emulator and drivers, natively,
-# and tamper with the images of spdm and pldm.
+# tamper with the images of spdm and pldm, and send requests to the runtime
+# image.
 (cd emulator && cargo test)
 
 # Browser: serve www/, open the page in headless Firefox and run every
-# scenario, and the tampering, through the page. Needs Node 22+ and Firefox; no npm packages.
+# scenario, the tampering and the requests through the page. Needs Node 22+
+# and Firefox; no npm packages.
 # --scenario spdm runs one; --out DIR saves each run's UART output, page state
 # and a screenshot.
 node tests/browser/scenario-test.mjs
@@ -255,7 +295,7 @@ changes, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
 and `cargo clippy --target wasm32-unknown-unknown -- -D warnings` in
 `emulator/`.
 
-All ten scenarios pass on the host and in Firefox. A scenario runs for 16 to
+All eleven scenarios pass on the host and in Firefox. A scenario runs for 16 to
 34 million emulated cycles, and `pldm` for 41 million. Headless Firefox ran
 2.2 to 2.5 million cycles per second on the machine this was developed on. A
 scenario took 7 to 15 seconds, and `pldm` 19 seconds.
@@ -302,7 +342,8 @@ For a test with a host side, port the host test to a driver.
 
 1. Add a module in `emulator/src/scenarios/` with an
    `async fn run(host: Host) -> Result<(), String>` and a `DRIVER` constant,
-   and list it in `DRIVERS` in `emulator/src/scenarios/mod.rs`.
+   and list it in `DRIVERS` in `emulator/src/scenarios/mod.rs`. Set `console`
+   if the device still answers MCTP requests when the driver has passed.
 2. The page lists a driver's progress as named steps. Call `host.step(name)`
    when the driver starts one, `host.note(...)` to remark on it, and
    `host.message(...)` for each message sent or received.
@@ -328,8 +369,9 @@ For a test with a host side, port the host test to a driver.
 - `emulator/`: the Rust crate. `machine.rs` is the emulator and the driver
   runner, `host.rs` the driver's view of it, `i3c.rs` and `mctp.rs` the host's
   transports, `x509.rs` the certificate parser, `appraisal.rs` the comparison
-  of measurements with the images, `scenarios/` the drivers,
-  and `lib.rs` the JavaScript API.
+  of measurements with the images, `console.rs` the requests from the page,
+  `decode.rs` the decoder of MCTP control and SPDM messages,
+  `scenarios/` the drivers, and `lib.rs` the JavaScript API.
   `cfi-shim/` stands in for caliptra-cfi-lib, whose inline assembly does not
   build for wasm32.
 - `www/`: the page (`index.html`, `app.js`, `style.css`) and the build output.
@@ -341,13 +383,13 @@ For a test with a host side, port the host test to a driver.
 
 ## Sources and versions
 
-At the OpenPRoT revision that `scenarios.json` pins (`7bafe381`), a scenario
+At the OpenPRoT revision that `scenarios.json` pins (`38af97e8`), a scenario
 runs:
 
 - the Caliptra ROM, FMC and runtime built from caliptra-sw `757b7445`, the
   Caliptra 2.1 revision that caliptra-mcu-sw's `main-2.1` branch pins;
 - the MCU ROM built from caliptra-mcu-sw `47d6c1bd` on `main-2.1`;
-- the scenario's OpenPRoT test image as the MCU firmware.
+- the scenario's OpenPRoT image as the MCU firmware.
 
 OpenPRoT compiles all of them itself, with Bazel. The caliptra-sw and
 caliptra-mcu-sw revisions are its pins in `third_party/caliptra/versions.bzl`.
@@ -358,7 +400,7 @@ caliptra-mcu-sw revisions are its pins in `third_party/caliptra/versions.bzl`.
 | Caliptra FMC | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
 | Caliptra runtime | chipsalliance/caliptra-sw `757b7445` | 2.1.5 |
 | MCU ROM | chipsalliance/caliptra-mcu-sw `47d6c1bd` | has none |
-| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `7bafe381` | has none |
+| MCU firmware | [OpenPRoT/openprot](https://github.com/OpenPRoT/openprot) `38af97e8` | has none |
 
 The OpenPRoT revision identifies the MCU firmware.
 
@@ -412,7 +454,7 @@ here can differ from theirs.
   file also has a second test, in which the device gives up on a request
   that the update agent never answers. It has no driver.
 - OpenPRoT's other host-driven VeeR tests have no driver yet: `mctp_i3c`,
-  `i3c_service`, `rx_timing`, `mcu_mbox`, `runtime` and `ocp_recovery`.
+  `i3c_service`, `rx_timing`, `mcu_mbox` and `ocp_recovery`.
 - The `spdm` driver does not identify the device. The chain has no
   certificate of the IDevID, so the driver takes the LDevID certificate as it
   is. The comparison of the measurements shows what the device runs, for a

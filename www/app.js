@@ -10,7 +10,7 @@
 // URL parameters: ?scenario=<id> selects a scenario, &tamper=<name> what to
 // tamper with (see TAMPERS), and &run starts it.
 
-import init, { Emulator } from "./pkg/openprot_wasm.js";
+import init, { Emulator, decode_message } from "./pkg/openprot_wasm.js";
 
 const $ = (id) => document.getElementById(id);
 const scenarioSelect = $("scenario");
@@ -25,6 +25,14 @@ const imageEl = $("image");
 const errorEl = $("error");
 const stepsEl = $("steps");
 const stepsEmptyEl = $("steps-empty");
+const consoleEl = $("console");
+const presetSelect = $("console-preset");
+const consoleTypeEl = $("console-type");
+const consoleBytesEl = $("console-bytes");
+const consoleSendButton = $("console-send");
+const consoleErrorEl = $("console-error");
+const consoleRequestEl = $("console-request");
+const consoleResponseEl = $("console-response");
 const uartEl = $("uart");
 const imagesBody = $("images").tBodies[0];
 const analysisEl = $("analysis");
@@ -48,6 +56,12 @@ let scenarios = [];
 let emulator = null;
 let running = false;
 let finished = false;
+// Whether the device has a request of the reader to answer, and whether the
+// emulator stops when it has.
+let requestPending = false;
+let stopAfterRequest = false;
+// The MCTP message type of that request.
+let consoleTypeSent = 0;
 let currentStep = null;
 let startedAt = 0;
 let runId = 0;
@@ -234,11 +248,11 @@ function showEmulatorSources() {
 
 function setStepState(step, state) {
   step.dataset.state = state;
-  step.querySelector(".step-mark").textContent = { running: "…", passed: "✓", failed: "✗" }[state];
+  step.querySelector(".step-mark").textContent = { running: "…", passed: "✓", failed: "✗", done: "•" }[state];
 }
 
 function addStep(event) {
-  if (currentStep) setStepState(currentStep, "passed");
+  if (currentStep?.dataset.state === "running") setStepState(currentStep, "passed");
   const step = document.createElement("li");
   step.className = "step";
   step.innerHTML =
@@ -258,9 +272,8 @@ function addToStep(el) {
 }
 
 function addNote(text) {
-  const p = document.createElement("p");
-  p.textContent = text;
-  addToStep(p);
+  addToStep(el("p", "", text));
+  if (requestPending) consoleResponseEl.append(el("p", "", text));
 }
 
 // A message of more bytes than MAX_SHOWN_BYTES is collapsed to its first
@@ -273,7 +286,26 @@ function spacedHex(hex) {
   return hex.replace(/../g, "$& ").trim();
 }
 
+// The MCTP message types that the emulator decodes, by the protocol of an
+// event.
+const DECODED_TYPES = { "MCTP control": 0, SPDM: 5 };
+
 function addMessage(event) {
+  const message = messageNode(event);
+  const type = DECODED_TYPES[event.protocol];
+  if (type !== undefined) {
+    const decoded = el("details", "decoded-details", el("summary", "", "Decoded"));
+    decoded.addEventListener("toggle", () => decoded.append(decodedTable(type, parseHex(event.bytes))), { once: true });
+    message.append(decoded);
+  }
+  addToStep(message);
+  if (requestPending && event.direction === "rx") {
+    consoleResponseEl.append(messageNode(event), decodedTable(consoleTypeSent, parseHex(event.bytes)));
+  }
+}
+
+// The head of a message and its bytes.
+function messageNode(event) {
   const message = document.createElement("div");
   message.className = "message";
   message.dataset.direction = event.direction;
@@ -283,17 +315,36 @@ function addMessage(event) {
   const length = event.bytes.length / 2;
   head.textContent = `${arrow} ${event.protocol} ${event.name} (${length} bytes)`;
   message.append(head);
-  if (length <= MAX_SHOWN_BYTES) {
-    message.append(code(spacedHex(event.bytes)));
-  } else {
-    // A long message shows its first bytes and opens to show all of them.
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = `${spacedHex(event.bytes.slice(0, 2 * SUMMARY_BYTES))} …`;
-    details.append(summary, code(spacedHex(event.bytes)));
-    message.append(details);
+  message.append(bytesNode(event.bytes));
+  return message;
+}
+
+// Bytes in hex. Many bytes show the first ones and open to show all of them.
+function bytesNode(hex) {
+  if (hex.length / 2 <= MAX_SHOWN_BYTES) return code(spacedHex(hex));
+  const summary = el("summary", "", `${spacedHex(hex.slice(0, 2 * SUMMARY_BYTES))} …`);
+  return el("details", "", summary, code(spacedHex(hex)));
+}
+
+// A table of the fields of `message`, the bytes after the type byte of an
+// MCTP message of type `type`.
+function decodedTable(type, message) {
+  const table = el("table", "images decoded");
+  const body = table.createTBody();
+  for (const { name, bytes, meaning } of JSON.parse(decode_message(type, message)).fields) {
+    const row = body.insertRow();
+    row.append(el("th", "", name));
+    if (meaning) {
+      row.insertCell().append(meaning);
+      row.insertCell().append(bytes ? bytesNode(bytes) : "");
+    } else {
+      // Data such as a hash takes the place of the meaning too.
+      const cell = row.insertCell();
+      cell.colSpan = 2;
+      cell.append(bytesNode(bytes));
+    }
   }
-  addToStep(message);
+  return el("div", "table-wrap", table);
 }
 
 // A value that the driver computed or checked, in hex.
@@ -613,6 +664,121 @@ function showEvents(events) {
   }
 }
 
+// ------------------------------------------------------------------- console
+
+// Requests for the reader to choose from: the name, the MCTP message type and
+// the message after the type byte. The SPDM requests are in the order in which
+// a requester sends them.
+const PRESETS = {
+  "MCTP control": [
+    ["Get Endpoint ID", 0, "80 02"],
+    ["Get MCTP Version Support", 0, "80 04 ff"],
+    ["Get Message Type Support", 0, "80 05"],
+    ["Set Endpoint ID to 10", 0, "80 01 00 0a"],
+    ["Get Endpoint UUID (not supported)", 0, "80 03"],
+  ],
+  SPDM: [
+    ["GET_VERSION", 5, "10 84 00 00"],
+    ["GET_CAPABILITIES", 5, "12 e1 00 00 00 00 00 00 c0 02 02 00 00 04 00 00 00 10 00 00"],
+    [
+      "NEGOTIATE_ALGORITHMS",
+      5,
+      "12 e3 03 00 2c 00 01 00 80 00 00 00 02 00 00 00" +
+        " 00".repeat(16) +
+        " 02 20 10 00 03 20 02 00 05 20 01 00",
+    ],
+    ["GET_DIGESTS", 5, "12 81 00 00"],
+    ["GET_CERTIFICATE, the first 512 bytes", 5, "12 82 00 00 00 00 00 02"],
+    ["CHALLENGE", 5, "12 83 00 00" + " 5a".repeat(32)],
+    ["GET_MEASUREMENTS", 5, "12 e0 00 ff"],
+    ["CHUNK_GET, the first chunk of handle 1", 5, "12 86 00 01 00 00"],
+  ],
+  Other: [["PLDM GetTID (no service answers)", 1, "80 00 02"]],
+};
+
+function setupConsole() {
+  for (const [group, presets] of Object.entries(PRESETS)) {
+    const options = document.createElement("optgroup");
+    options.label = group;
+    for (const [name, type, bytes] of presets) {
+      const option = new Option(name);
+      Object.assign(option.dataset, { type, bytes });
+      options.append(option);
+    }
+    presetSelect.append(options);
+  }
+  presetSelect.addEventListener("change", showPreset);
+  consoleTypeEl.addEventListener("input", showDecodedRequest);
+  consoleBytesEl.addEventListener("input", showDecodedRequest);
+  consoleEl.addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendRequest();
+  });
+  showPreset();
+}
+
+function showPreset() {
+  const { type, bytes } = presetSelect.selectedOptions[0].dataset;
+  consoleTypeEl.value = type;
+  consoleBytesEl.value = bytes;
+  showConsoleError("");
+  showDecodedRequest();
+}
+
+// Decodes the request in the form.
+function showDecodedRequest() {
+  let decoded;
+  try {
+    decoded = decodedTable(consoleTypeEl.valueAsNumber, parseHex(consoleBytesEl.value));
+  } catch (e) {
+    decoded = el("p", "meta", e.message);
+  }
+  consoleRequestEl.replaceChildren(decoded);
+}
+
+
+function showConsoleError(message) {
+  consoleErrorEl.hidden = !message;
+  consoleErrorEl.textContent = message;
+}
+
+// The bytes of `text`: pairs of hex digits, with any white space.
+function parseHex(text) {
+  const digits = text.replace(/\s+/g, "");
+  if (!/^([0-9a-f]{2})*$/i.test(digits)) throw new Error("The message is not pairs of hex digits.");
+  return Uint8Array.from(digits.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+}
+
+// Sends the request in the form. A paused emulator runs until the device has
+// answered.
+function sendRequest() {
+  if (!emulator || requestPending) return;
+  const type = consoleTypeEl.valueAsNumber;
+  try {
+    emulator.send_request(type, parseHex(consoleBytesEl.value));
+  } catch (e) {
+    showConsoleError(e.message ?? String(e));
+    return;
+  }
+  showConsoleError("");
+  requestPending = true;
+  consoleTypeSent = type;
+  consoleResponseEl.hidden = false;
+  consoleResponseEl.replaceChildren(el("h3", "", "Response"));
+  consoleSendButton.disabled = true;
+  stopAfterRequest = !running;
+  if (!running) togglePause();
+}
+
+// Ends the step of the reader's request.
+function finishRequest() {
+  requestPending = false;
+  consoleSendButton.disabled = false;
+  if (currentStep) setStepState(currentStep, "done");
+  consoleResponseEl.scrollIntoView({ block: "nearest" });
+  if (stopAfterRequest && running) togglePause();
+}
+
 // ---------------------------------------------------------------------- UART
 
 // OpenPRoT's log lines carry ANSI SGR escape sequences (pw_log colors the
@@ -724,6 +890,11 @@ function drain() {
 }
 
 function showStats(status) {
+  if (finished) {
+    // The emulator may have been paused since, so there is no rate to show.
+    statsEl.textContent = `${status.cycles.toLocaleString()} cycles`;
+    return;
+  }
   const seconds = (performance.now() - startedAt) / 1000;
   const rate = seconds > 0 ? status.cycles / seconds / 1e6 : 0;
   statsEl.textContent = `${status.cycles.toLocaleString()} cycles, ${rate.toFixed(2)} M cycles/s`;
@@ -736,6 +907,7 @@ function finish(status) {
   if (status.state === "passed") {
     if (currentStep) setStepState(currentStep, "passed");
     setStatus("passed", "Passed");
+    consoleEl.hidden = status.console === "unavailable";
   } else {
     if (currentStep) setStepState(currentStep, "failed");
     setStatus("failed", "Failed");
@@ -747,6 +919,7 @@ function fail(message) {
   running = false;
   finished = true;
   pauseButton.disabled = true;
+  consoleEl.hidden = true;
   if (currentStep) setStepState(currentStep, "failed");
   setStatus("failed", "Failed");
   showError(message);
@@ -772,6 +945,7 @@ function frame(id) {
     finish(status);
     return;
   }
+  if (requestPending && status.console !== "busy") finishRequest();
   requestAnimationFrame(() => frame(id));
 }
 
@@ -784,6 +958,11 @@ async function start() {
   currentStep = null;
   stepsEl.replaceChildren();
   stepsEmptyEl.hidden = false;
+  consoleEl.hidden = true;
+  consoleSendButton.disabled = false;
+  requestPending = false;
+  showConsoleError("");
+  consoleResponseEl.hidden = true;
   resetAnalysis();
   resetUart();
   statsEl.textContent = "";
@@ -863,6 +1042,7 @@ async function setup() {
   showTampers(params.get("tamper"));
   showEmulatorSources();
   showAnalysisSource();
+  setupConsole();
 
   scenarioSelect.addEventListener("change", () => {
     showScenario();

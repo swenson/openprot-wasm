@@ -14,8 +14,8 @@
     <p class="lede">
       This page runs OpenPRoT's VeeR firmware on an emulated Caliptra 2.1
       subsystem (the Caliptra core and the MCU), in this browser tab. Each
-      scenario is one of OpenPRoT's test images, with the host's side of the
-      test built into the page.
+      scenario is OpenPRoT's runtime image or one of its test images, with the
+      host's side of the test built into the page.
     </p>
   </header>
 
@@ -64,6 +64,29 @@
         <h2 id="steps-heading">Host driver</h2>
         <ol id="steps" class="steps"></ol>
         <p id="steps-empty" class="meta">Press Run to boot the image and start the host's side of the scenario. A run takes about a minute.</p>
+        <form id="console" class="console-form" hidden>
+          <h3>Send a request</h3>
+          <p class="meta">
+            The device is still running and answers MCTP requests. Choose a
+            request or write one. The host adds the MCTP and I3C framing.
+          </p>
+          <div class="controls">
+            <select id="console-preset" aria-label="Request"></select>
+            <label for="console-type">MCTP type</label>
+            <input id="console-type" type="number" min="0" max="127" required>
+          </div>
+          <label for="console-bytes">Message after the type byte, in hex</label>
+          <textarea id="console-bytes" rows="3" spellcheck="false" autocomplete="off"></textarea>
+          <div class="controls">
+            <button id="console-send" class="primary">Send</button>
+          </div>
+          <p id="console-error" class="error" role="alert" hidden></p>
+          <details>
+            <summary>Decoded request</summary>
+            <div id="console-request"></div>
+          </details>
+          <div id="console-response" aria-live="polite" hidden></div>
+        </form>
       </section>
 
       <section class="panel" aria-labelledby="uart-heading">

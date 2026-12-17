@@ -7,7 +7,8 @@
 // WebDriver BiDi (see harness.mjs), and for each scenario in
 // www/scenarios.json selects it and clicks Run, as a user would. The page
 // must report that the scenario passed. It then tampers with the images of the
-// scenarios in TAMPERING, and the page must report who noticed.
+// scenarios in TAMPERING, and the page must report who noticed. It sends the
+// requests in REQUESTS from the page after the scenarios that they are for.
 //
 // Usage:
 //   node tests/browser/scenario-test.mjs [--scenario ID]... [--timeout SECS] [--out DIR]
@@ -65,6 +66,13 @@ const PAGE_STATE = `({
     text: document.getElementById("analysis-body").textContent,
   },
   uart: document.getElementById("uart").textContent,
+  console: {
+    shown: !document.getElementById("console").hidden,
+    busy: document.getElementById("console-send").disabled,
+    error: document.getElementById("console-error").textContent,
+    request: document.getElementById("console-request").textContent,
+    response: document.getElementById("console-response").textContent,
+  },
   images: document.getElementById("images").tBodies[0].innerText,
   coloredSpans: document.querySelectorAll('#uart span[class*="ansi-fg-"]').length,
   frames: window.frameCount ?? 0,
@@ -99,6 +107,70 @@ const TAMPERING = {
     "update-mcu-fw": "verify result",
   },
 };
+
+// Requests to choose on the page after a scenario, and a part of what the last
+// step and the response in the form must then show. The third entry, if there
+// is one, is a part of the decoded response.
+const REQUESTS = {
+  runtime: [
+    ["Get Message Type Support", "← MCTP control Get Message Type Support", "Number of message types"],
+    ["GET_DIGESTS", "UnexpectedRequest", "Error code"],
+    ["GET_VERSION", "← SPDM VERSION", "1.2.0"],
+    ["GET_CAPABILITIES", "← SPDM CAPABILITIES", "CERT_CAP, CHAL_CAP, MEAS_CAP (signature)"],
+    ["NEGOTIATE_ALGORITHMS", "← SPDM ALGORITHMS", "ECDSA P-384"],
+    ["GET_DIGESTS", "← SPDM DIGESTS", "Digest of slot 0"],
+    ["GET_CERTIFICATE, the first 512 bytes", "← SPDM CERTIFICATE", "Portion of the chain"],
+    ["CHALLENGE", "← SPDM CHALLENGE_AUTH", "Signature"],
+    ["GET_MEASUREMENTS", "CHUNK_GET with handle 0x01"],
+    ["CHUNK_GET, the first chunk of handle 1", "← SPDM CHUNK_RESPONSE", "Size of the whole response"],
+    ["PLDM GetTID (no service answers)", "No response"],
+    ["Set Endpoint ID to 10", "endpoint ID 10"],
+    ["Get Endpoint ID", "← MCTP control Get Endpoint ID", "another one is in use"],
+  ],
+  spdm: [["GET_VERSION", "← SPDM VERSION"]],
+};
+
+// Sends the requests in REQUESTS for scenario `id` from the page.
+async function sendRequests(bidi, context, id) {
+  const send = `document.getElementById("console-send").click()`;
+  const state = () => bidi.eval(context, PAGE_STATE);
+  for (const [name, expected, decoded = ""] of REQUESTS[id]) {
+    await bidi.eval(
+      context,
+      `(() => {
+        const select = document.getElementById("console-preset");
+        select.selectedIndex = [...select.options].findIndex((o) => o.text === ${JSON.stringify(name)});
+        select.dispatchEvent(new Event("change"));
+        ${send};
+        return true;
+      })()`,
+    );
+    const by = Date.now() + 60_000;
+    while ((await state()).console.busy) {
+      if (Date.now() > by) throw new Error(`${id}: ${name}: no answer after 60 s`);
+      await sleep(100);
+    }
+    const last = await bidi.eval(
+      context,
+      `(({ dataset, textContent }) => ({ state: dataset.state, text: textContent }))(document.querySelector("#steps").lastElementChild)`,
+    );
+    if (last.state !== "done" || !last.text.includes(expected)) {
+      throw new Error(`${id}: ${name}: the last step is [${last.state}] ${last.text}`);
+    }
+    const { request, response } = (await state()).console;
+    if (!response.includes(expected) || !response.includes(decoded)) {
+      throw new Error(`${id}: ${name}: the form shows the response ${response}`);
+    }
+    if (!request || request.includes("ends here")) throw new Error(`${id}: ${name}: decoded as ${request}`);
+  }
+  const steps = (await state()).steps.length;
+  await bidi.eval(context, `(document.getElementById("console-bytes").value = "80 0", ${send}, true)`);
+  const st = await state();
+  if (!st.console.error || st.console.busy || st.steps.length !== steps) {
+    throw new Error(`${id}: a request with an odd number of digits was sent`);
+  }
+  console.log(`  console: ${REQUESTS[id].length} request(s)`);
+}
 
 // Why the certificate cards of the page are not the ones `id` should show,
 // or "" if they are.
@@ -228,6 +300,8 @@ async function runScenario(bidi, context, baseUrl, pageErrors, scenario, args) {
     }
     console.log(`  analysis: ${st.analysis.stages} stages, ${st.analysis.graphs} graph(s)`);
   }
+  if (st.console.shown !== id in REQUESTS) await fail(`console shown: ${st.console.shown}`);
+  if (id in REQUESTS) await sendRequests(bidi, context, id);
   if (pageErrors.length) await fail("the page logged an error");
   await save();
   console.log(

@@ -14,6 +14,7 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 
 use crate::appraisal::ReferenceValues;
+use crate::console::{self, Request};
 use crate::host::{exit_status, Event, Host, Shared, UpdateImages};
 use crate::scenarios::{self, ScenarioFuture};
 
@@ -22,6 +23,10 @@ const SLICE_CYCLES: u32 = 500;
 
 /// Seed of the emulated TRNG. Fixed, so that a run is repeatable.
 const TRNG_SEED: u64 = 42;
+
+/// The longest payload of a request from the page. It is more than any
+/// message that the services of the runtime image read.
+const MAX_REQUEST_LEN: usize = 4096;
 
 /// The images a scenario boots: what OpenPRoT's `caliptra_mcu_image` rule
 /// lists in its `.boot_env` file.
@@ -79,11 +84,25 @@ pub enum State {
     Failed(String),
 }
 
+/// Whether the device takes requests from the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Console {
+    /// The scenario has not passed, or its device takes no requests after it.
+    Unavailable,
+    Ready,
+    /// The device has not answered the last request.
+    Busy,
+}
+
 pub struct Machine {
     shared: Rc<Shared>,
     /// The driver, until it finishes.
     scenario: Option<ScenarioFuture>,
     state: State,
+    /// Whether the device takes requests once the scenario has passed.
+    has_console: bool,
+    /// Sends the page's requests, once the scenario has passed.
+    console: Option<ScenarioFuture>,
     /// UART output that `take_uart` has not returned yet.
     uart: String,
     /// How many of the driver's events `take_events` has returned.
@@ -184,6 +203,7 @@ impl Machine {
             references,
             log: RefCell::new(Vec::new()),
             events: RefCell::new(Vec::new()),
+            request: RefCell::new(None),
             slice: Cell::new(0),
         });
         let scenario = (driver.start)(Host {
@@ -193,6 +213,8 @@ impl Machine {
             shared,
             scenario: Some(scenario),
             state: State::Running,
+            has_console: driver.console,
+            console: None,
             uart: String::new(),
             events_taken: 0,
         };
@@ -228,14 +250,27 @@ impl Machine {
     }
 
     fn poll_scenario(&mut self) {
+        let mut cx = Context::from_waker(Waker::noop());
+        if let Some(console) = self.console.as_mut() {
+            // It ends only if it cannot start.
+            if console.as_mut().poll(&mut cx).is_ready() {
+                self.console = None;
+            }
+        }
         let Some(scenario) = self.scenario.as_mut() else {
             return;
         };
-        let mut cx = Context::from_waker(Waker::noop());
         if let Poll::Ready(result) = scenario.as_mut().poll(&mut cx) {
             self.scenario = None;
             self.state = match result {
-                Ok(()) => State::Passed,
+                Ok(()) => {
+                    if self.has_console {
+                        self.console = Some(Box::pin(console::serve(Host {
+                            shared: self.shared.clone(),
+                        })));
+                    }
+                    State::Passed
+                }
                 Err(e) => State::Failed(e),
             };
         }
@@ -243,6 +278,44 @@ impl Machine {
 
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// Whether `send_request` takes a request.
+    pub fn console(&self) -> Console {
+        if self.console.is_none() {
+            Console::Unavailable
+        } else if self.shared.request.borrow().is_some() {
+            Console::Busy
+        } else {
+            Console::Ready
+        }
+    }
+
+    /// Sends a request to the device, as an MCTP message of type `msg_type`
+    /// with `payload` after the type byte. The exchange happens in the next
+    /// calls of `run`: it is reported as events, and `console` returns
+    /// [`Console::Busy`] until it has ended. A request that the device does
+    /// not answer ends after a timeout.
+    ///
+    /// Fails, and sends nothing, if `console` is not [`Console::Ready`], if
+    /// `msg_type` is not below 128 or if `payload` is longer than 4096 bytes.
+    pub fn send_request(&mut self, msg_type: u8, payload: Vec<u8>) -> Result<(), String> {
+        match self.console() {
+            Console::Ready => {}
+            Console::Busy => return Err("the device has not answered the last request".into()),
+            Console::Unavailable => return Err("the device takes no requests now".into()),
+        }
+        if msg_type >= 0x80 {
+            return Err(format!("MCTP message type {msg_type} is not below 128"));
+        }
+        if payload.len() > MAX_REQUEST_LEN {
+            return Err(format!(
+                "the request has {} bytes, and the most is {MAX_REQUEST_LEN}",
+                payload.len()
+            ));
+        }
+        *self.shared.request.borrow_mut() = Some(Request { msg_type, payload });
+        Ok(())
     }
 
     /// The emulator's cycle count.

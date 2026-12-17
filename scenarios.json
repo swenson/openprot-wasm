@@ -1,7 +1,7 @@
 {
   "openprot": {
     "repo": "https://github.com/OpenPRoT/openprot",
-    "rev": "7bafe3813fe047a9538e6124641fc2e4483da5fd"
+    "rev": "38af97e8806df325e30ea50c5f75e2f1ce44dcd6"
   },
   "scenarios": [
     {
@@ -10,6 +10,13 @@
       "description": "The host is an SPDM requester. It sends GET_VERSION, GET_CAPABILITIES and NEGOTIATE_ALGORITHMS to the responder as MCTP messages over I3C. It then reads the certificate chain of slot 0 with GET_DIGESTS and GET_CERTIFICATE and checks the chain's hashes and signatures. It sends CHALLENGE and checks that the key of the last certificate signed CHALLENGE_AUTH. It reads the signed measurements with GET_MEASUREMENTS and CHUNK_GET, checks their signature and checks the quote of Caliptra's PCRs that they hold. It compares what Caliptra measured with the images that the page loaded. It then starts a session: it sends KEY_EXCHANGE, checks the signature and the ResponderVerifyData of the response, derives the session secrets, and sends FINISH, GET_MEASUREMENTS and END_SESSION in secured messages. It checks that the responder refuses GET_CERTIFICATE and CHALLENGE for an empty slot, and still answers GET_VERSION. Last, it reads the measurements again with chunks that split the signature.",
       "image": "//product/caliptra_mcu/tests/spdm:spdm_image",
       "driver": "spdm"
+    },
+    {
+      "id": "runtime",
+      "title": "Runtime image",
+      "image": "//product/caliptra_mcu/runtime:runtime",
+      "driver": "runtime",
+      "description": "OpenPRoT's runtime image for the Caliptra MCU, with its services: MCTP over I3C, an MCTP control responder, an SPDM responder and a supervisor. The host reads the endpoint ID with an MCTP control request and the SPDM versions with GET_VERSION. After that you can send it requests of your own."
     },
     {
       "id": "pldm",

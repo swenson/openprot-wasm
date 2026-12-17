@@ -23,6 +23,7 @@ use mcu_hw_model::{McuHwModel, ModelEmulated};
 use serde::Serialize;
 
 use crate::appraisal::{Finding, ReferenceValues};
+use crate::console::Request;
 use crate::x509::CertificateInfo;
 
 /// The MCU ROM sets this MCI boot milestone when it has finished its boot
@@ -139,6 +140,8 @@ pub(crate) struct Shared {
     /// Everything the UARTs have printed since reset.
     pub(crate) log: RefCell<Vec<u8>>,
     pub(crate) events: RefCell<Vec<Event>>,
+    /// The page's request, until the device has answered it.
+    pub(crate) request: RefCell<Option<Request>>,
     /// Counts the slices the machine has run.
     pub(crate) slice: Cell<u64>,
 }
@@ -251,19 +254,39 @@ impl Host {
         self.event(EventKind::Appraisal { findings });
     }
 
+    /// Waits for a request from the page. It stays pending until
+    /// `finish_request`.
+    pub(crate) async fn next_request(&self) -> Request {
+        loop {
+            if let Some(request) = self.shared.request.borrow().clone() {
+                return request;
+            }
+            self.next_slice().await;
+        }
+    }
+
+    /// Lets the page send another request.
+    pub(crate) fn finish_request(&self) {
+        self.shared.request.take();
+    }
+
     fn event(&self, kind: EventKind) {
         let cycle = self.cycles();
         self.shared.events.borrow_mut().push(Event { cycle, kind });
     }
 
-    /// Waits for the machine to run another slice. Fails if the firmware has
-    /// reported a fatal error.
-    pub async fn tick(&self) -> Result<(), String> {
+    /// Waits for the machine to run another slice.
+    fn next_slice(&self) -> NextSlice {
         NextSlice {
             shared: self.shared.clone(),
             from: self.shared.slice.get(),
         }
-        .await;
+    }
+
+    /// Waits for the machine to run another slice. Fails if the firmware has
+    /// reported a fatal error.
+    pub async fn tick(&self) -> Result<(), String> {
+        self.next_slice().await;
         self.with_model(fatal_error).map_or(Ok(()), Err)
     }
 

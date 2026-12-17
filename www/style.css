@@ -113,7 +113,9 @@ h2 {
 }
 
 select,
-button {
+button,
+input,
+textarea {
   padding: 7px 12px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -337,6 +339,68 @@ button:disabled {
 .step-body p {
   margin: 2px 0;
   color: var(--muted);
+}
+
+.console-form {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.console-form h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.console-form .controls {
+  margin: 8px 0;
+}
+
+.console-form input {
+  width: 5em;
+}
+
+.console-form textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  resize: vertical;
+}
+
+#console-response {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.console-form > details > summary,
+.message > .decoded-details > summary {
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.decoded {
+  margin-top: 4px;
+}
+
+.images.decoded tbody th,
+.images.decoded td {
+  padding: 3px 10px 3px 0;
+}
+
+.images.decoded tbody th {
+  width: 36%;
+  font-weight: 400;
+  white-space: normal;
+  color: var(--muted);
+}
+
+.images.decoded td code {
+  display: inline;
 }
 
 .message {

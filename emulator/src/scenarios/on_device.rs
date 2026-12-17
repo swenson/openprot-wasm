@@ -10,6 +10,7 @@ use crate::host::Host;
 pub const DRIVER: Driver = Driver {
     name: "on-device",
     description: "Boots the image and waits for the firmware to exit with PASS or FAIL.",
+    console: false,
     start,
 };
 

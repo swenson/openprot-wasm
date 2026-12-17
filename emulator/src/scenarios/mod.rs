@@ -16,7 +16,8 @@ use crate::host::Host;
 
 mod on_device;
 mod pldm;
-mod spdm;
+mod runtime;
+pub(crate) mod spdm;
 
 /// A running driver. It resolves when the scenario has passed or failed.
 pub type ScenarioFuture = Pin<Box<dyn Future<Output = Result<(), String>>>>;
@@ -27,10 +28,18 @@ pub struct Driver {
     pub name: &'static str,
     /// What the driver does, in a sentence.
     pub description: &'static str,
+    /// Whether the device still answers MCTP requests when the driver has
+    /// passed, so that the page can send some.
+    pub console: bool,
     pub start: fn(Host) -> ScenarioFuture,
 }
 
-pub const DRIVERS: &[Driver] = &[on_device::DRIVER, pldm::DRIVER, spdm::DRIVER];
+pub const DRIVERS: &[Driver] = &[
+    on_device::DRIVER,
+    pldm::DRIVER,
+    runtime::DRIVER,
+    spdm::DRIVER,
+];
 
 pub fn find(name: &str) -> Option<&'static Driver> {
     DRIVERS.iter().find(|driver| driver.name == name)

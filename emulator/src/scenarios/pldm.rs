@@ -37,6 +37,7 @@ use crate::mctp::{DeviceRequest, MctpHost};
 pub const DRIVER: Driver = Driver {
     name: "pldm",
     description: "PLDM update agent over MCTP over I3C: sends a SoC manifest and an MCU firmware image to the firmware device, activates them and waits for the new firmware to run.",
+    console: false,
     start,
 };
 

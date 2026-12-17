@@ -10,6 +10,8 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 pub mod appraisal;
+mod console;
+pub mod decode;
 pub mod host;
 pub mod i3c;
 pub mod machine;
@@ -17,7 +19,7 @@ pub mod mctp;
 pub mod scenarios;
 pub mod x509;
 
-use machine::{BootImages, Machine, State, Tamper};
+use machine::{BootImages, Console, Machine, State, Tamper};
 
 /// Parses the vendor PK hash of a `.boot_env` file: 96 hex digits.
 pub fn parse_vendor_pk_hash(hex: &str) -> Result<[u8; 48], String> {
@@ -57,6 +59,14 @@ pub fn drivers() -> String {
     serde_json::to_string(&list).unwrap_or_default()
 }
 
+/// Decodes `message`, the bytes after the type byte of an MCTP message of
+/// type `msg_type`. Returns a [`decode::Message`] as JSON. Any bytes decode:
+/// a field that the message does not have in full says so.
+#[wasm_bindgen]
+pub fn decode_message(msg_type: u8, message: &[u8]) -> String {
+    serde_json::to_string(&decode::decode(msg_type, message)).unwrap_or_default()
+}
+
 #[derive(Serialize)]
 struct Status {
     /// "running", "passed" or "failed".
@@ -66,6 +76,8 @@ struct Status {
     cycles: u64,
     mcu_exit_status: Option<i32>,
     fatal_error: Option<u32>,
+    /// "unavailable", "ready" or "busy".
+    console: &'static str,
 }
 
 /// The emulated subsystem running one scenario.
@@ -145,8 +157,20 @@ impl Emulator {
         serde_json::to_string(&self.machine.take_events()).unwrap_or_default()
     }
 
+    /// Sends a request to the device as an MCTP message of type `msg_type`
+    /// with `payload` after the type byte. The exchange happens in the next
+    /// calls of `run`, and its events are a `step` with the messages and
+    /// notes. See [`Machine::send_request`] for when this fails.
+    pub fn send_request(&mut self, msg_type: u8, payload: Vec<u8>) -> Result<(), JsValue> {
+        self.machine
+            .send_request(msg_type, payload)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
     /// The state of the run as JSON: `state` ("running", "passed" or
-    /// "failed"), `error`, `cycles`, `mcu_exit_status` and `fatal_error`.
+    /// "failed"), `error`, `cycles`, `mcu_exit_status`, `fatal_error` and
+    /// `console` ("unavailable", "ready" or "busy"), which says whether
+    /// `send_request` takes a request.
     pub fn status(&self) -> String {
         let (state, error) = match self.machine.state() {
             State::Running => ("running", None),
@@ -159,6 +183,11 @@ impl Emulator {
             cycles: self.machine.cycles(),
             mcu_exit_status: self.machine.mcu_exit_status(),
             fatal_error: self.machine.fatal_error(),
+            console: match self.machine.console() {
+                Console::Unavailable => "unavailable",
+                Console::Ready => "ready",
+                Console::Busy => "busy",
+            },
         };
         serde_json::to_string(&status).unwrap_or_default()
     }
@@ -191,5 +220,6 @@ mod tests {
         assert!(names.contains(&"spdm"));
         assert!(names.contains(&"on-device"));
         assert!(names.contains(&"pldm"));
+        assert!(names.contains(&"runtime"));
     }
 }
